@@ -1,8 +1,10 @@
 
 package com.bridgelabz.labone.controller;
 
+import com.bridgelabz.labone.constant.AppConstants;
 import com.bridgelabz.labone.dto.request.CoeLabRequest;
 import com.bridgelabz.labone.dto.response.CoeLabResponse;
+import com.bridgelabz.labone.response.APIResponse;
 import com.bridgelabz.labone.service.CoeLabService;
 
 import org.springframework.http.HttpStatus;
@@ -12,7 +14,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/coe-labs")
+@RequestMapping(AppConstants.COE_LAB_API)
 public class CoeLabController {
 
     private final CoeLabService coeLabService;
@@ -21,46 +23,75 @@ public class CoeLabController {
         this.coeLabService = coeLabService;
     }
 
+    // Create CoeLab
     @PostMapping
-    public ResponseEntity<CoeLabResponse> createCoeLab(
+    public ResponseEntity<APIResponse<CoeLabResponse>> createCoeLab(
             @RequestBody CoeLabRequest request) {
 
         CoeLabResponse response =
                 coeLabService.createCoeLab(request);
 
-        return new ResponseEntity<>(response, HttpStatus.CREATED);
+        APIResponse<CoeLabResponse> apiResponse =
+                APIResponse.created("CoeLab created successfully", response);
+
+        return new ResponseEntity<>(apiResponse, HttpStatus.CREATED);
     }
 
+    // Get CoeLab By ID
     @GetMapping("/{id}")
-    public ResponseEntity<CoeLabResponse> getCoeLabById(
+    public ResponseEntity<APIResponse<CoeLabResponse>> getCoeLabById(
             @PathVariable String id) {
 
-        return ResponseEntity.ok(
-                coeLabService.getCoeLabById(id));
+        CoeLabResponse response =
+                coeLabService.getCoeLabById(id);
+
+        APIResponse<CoeLabResponse> apiResponse =
+                APIResponse.ok("CoeLab retrieved successfully", response);
+
+        return ResponseEntity.ok(apiResponse);
     }
 
+    // Get All CoeLabs
     @GetMapping
-    public ResponseEntity<List<CoeLabResponse>> getAllCoeLabs() {
+    public ResponseEntity<APIResponse<List<CoeLabResponse>>> getAllCoeLabs() {
 
-        return ResponseEntity.ok(
-                coeLabService.getAllCoeLabs());
+        List<CoeLabResponse> response =
+                coeLabService.getAllCoeLabs();
+
+        APIResponse<List<CoeLabResponse>> apiResponse =
+                APIResponse.ok("CoeLabs retrieved successfully", response);
+
+        return ResponseEntity.ok(apiResponse);
     }
 
+    // Update CoeLab
     @PutMapping("/{id}")
-    public ResponseEntity<CoeLabResponse> updateCoeLab(
+    public ResponseEntity<APIResponse<CoeLabResponse>> updateCoeLab(
             @PathVariable String id,
             @RequestBody CoeLabRequest request) {
 
-        return ResponseEntity.ok(
-                coeLabService.updateCoeLab(id, request));
+        CoeLabResponse response =
+                coeLabService.updateCoeLab(id, request);
+
+        APIResponse<CoeLabResponse> apiResponse =
+                APIResponse.ok("CoeLab updated successfully", response);
+
+        return ResponseEntity.ok(apiResponse);
     }
 
+    // Delete CoeLab
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteCoeLab(
+    public ResponseEntity<APIResponse<Void>> deleteCoeLab(
             @PathVariable String id) {
 
         coeLabService.deleteCoeLab(id);
 
-        return ResponseEntity.noContent().build();
+        APIResponse<Void> apiResponse =
+                APIResponse.success(
+                        HttpStatus.OK.value(),
+                        "CoeLab deleted successfully"
+                );
+
+        return ResponseEntity.ok(apiResponse);
     }
 }
