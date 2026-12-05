@@ -1,10 +1,18 @@
+
 package com.bridgelabz.labone.constant;
 
 import java.time.ZoneId;
 
 public final class AppConstants {
 
+    // API Version
     public static final String API = "/api/v1";
+
+    // API Paths
+    public static final String APP_USER_API = API + "/app-users";
+    public static final String DESIGNATION_API = API + "/designations";
+    public static final String LOCATION_API = API + "/locations";
+    public static final String COE_LAB_API = API + "/coe-labs";
 
     /**
      * Dates are stored in UTC and shown in IST (NFR-10).
