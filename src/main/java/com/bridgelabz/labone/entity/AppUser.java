@@ -1,0 +1,113 @@
+
+package com.bridgelabz.labone.entity;
+
+import jakarta.persistence.Entity;
+import jakarta.persistence.Table;
+import jakarta.persistence.Id;
+import jakarta.persistence.Column;
+import jakarta.persistence.PrePersist;
+import java.util.UUID;
+
+@Entity
+@Table(name = "app_user")
+public class AppUser {
+
+    @Id
+    @Column(name = "id", length = 36, nullable = false)
+    private String id;
+
+    @Column(name = "email", length = 254, nullable = false, unique = true)
+    private String email;
+
+    @Column(name = "full_name", length = 160, nullable = false)
+    private String fullName;
+
+    @Column(name = "designation_code", length = 40, nullable = false)
+    private String designationCode;
+
+    @Column(name = "location_id", length = 36)
+    private String locationId;
+
+    @Column(name = "coe_lab_id", length = 36)
+    private String coeLabId;
+
+    @Column(name = "base_code", length = 40)
+    private String baseCode;
+
+    @Column(name = "manager_id", length = 36)
+    private String managerId;
+
+    public AppUser() {
+    }
+
+    @PrePersist
+    public void generateId() {
+        if (this.id == null) {
+            this.id = UUID.randomUUID().toString();
+        }
+    }
+
+    public String getId() {
+        return id;
+    }
+
+    public void setId(String id) {
+        this.id = id;
+    }
+
+    public String getEmail() {
+        return email;
+    }
+
+    public void setEmail(String email) {
+        this.email = email;
+    }
+
+    public String getFullName() {
+        return fullName;
+    }
+
+    public void setFullName(String fullName) {
+        this.fullName = fullName;
+    }
+
+    public String getDesignationCode() {
+        return designationCode;
+    }
+
+    public void setDesignationCode(String designationCode) {
+        this.designationCode = designationCode;
+    }
+
+    public String getLocationId() {
+        return locationId;
+    }
+
+    public void setLocationId(String locationId) {
+        this.locationId = locationId;
+    }
+
+    public String getCoeLabId() {
+        return coeLabId;
+    }
+
+    public void setCoeLabId(String coeLabId) {
+        this.coeLabId = coeLabId;
+    }
+
+    public String getBaseCode() {
+        return baseCode;
+    }
+
+    public void setBaseCode(String baseCode) {
+        this.baseCode = baseCode;
+    }
+
+    public String getManagerId() {
+        return managerId;
+    }
+
+    public void setManagerId(String managerId) {
+        this.managerId = managerId;
+    }
+}

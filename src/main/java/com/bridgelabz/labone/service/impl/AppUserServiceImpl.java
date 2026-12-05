@@ -1,0 +1,136 @@
+
+package com.bridgelabz.labone.service.impl;
+
+import com.bridgelabz.labone.dto.request.AppUserRequest;
+import com.bridgelabz.labone.dto.response.AppUserResponse;
+import com.bridgelabz.labone.entity.AppUser;
+import com.bridgelabz.labone.repository.AppUserRepository;
+import com.bridgelabz.labone.service.AppUserService;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.List;
+import java.util.stream.Collectors;
+
+@Service
+public class AppUserServiceImpl implements AppUserService {
+
+    private final AppUserRepository appUserRepository;
+
+    public AppUserServiceImpl(AppUserRepository appUserRepository) {
+        this.appUserRepository = appUserRepository;
+    }
+
+    // Create App User
+    @Override
+    public AppUserResponse createAppUser(AppUserRequest request) {
+
+        if (appUserRepository.existsByEmail(request.getEmail())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Email already exists"
+            );
+        }
+
+        AppUser appUser = new AppUser();
+
+        appUser.setEmail(request.getEmail());
+        appUser.setFullName(request.getFullName());
+        appUser.setDesignationCode(request.getDesignationCode());
+        appUser.setLocationId(request.getLocationId());
+        appUser.setCoeLabId(request.getCoeLabId());
+        appUser.setBaseCode(request.getBaseCode());
+        appUser.setManagerId(request.getManagerId());
+
+        AppUser savedAppUser = appUserRepository.save(appUser);
+
+        return convertToResponse(savedAppUser);
+    }
+
+    // Get All App Users
+    @Override
+    public List<AppUserResponse> getAllAppUsers() {
+
+        return appUserRepository.findAll()
+                .stream()
+                .map(this::convertToResponse)
+                .collect(Collectors.toList());
+    }
+
+    // Get App User By ID
+    @Override
+    public AppUserResponse getAppUserById(String id) {
+
+        AppUser appUser = appUserRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "App user not found with ID: " + id
+                ));
+
+        return convertToResponse(appUser);
+    }
+
+    // Update App User
+    @Override
+    public AppUserResponse updateAppUser(String id, AppUserRequest request) {
+
+        AppUser appUser = appUserRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "App user not found with ID: " + id
+                ));
+
+        if (appUserRepository.existsByEmailAndIdNot(
+                request.getEmail(), id)) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Email already exists"
+            );
+        }
+
+        appUser.setEmail(request.getEmail());
+        appUser.setFullName(request.getFullName());
+        appUser.setDesignationCode(request.getDesignationCode());
+        appUser.setLocationId(request.getLocationId());
+        appUser.setCoeLabId(request.getCoeLabId());
+        appUser.setBaseCode(request.getBaseCode());
+        appUser.setManagerId(request.getManagerId());
+
+        AppUser updatedAppUser = appUserRepository.save(appUser);
+
+        return convertToResponse(updatedAppUser);
+    }
+
+    // Delete App User
+    @Override
+    public void deleteAppUser(String id) {
+
+        AppUser appUser = appUserRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "App user not found with ID: " + id
+                ));
+
+        appUserRepository.delete(appUser);
+    }
+
+    // Convert Entity to Response DTO
+    private AppUserResponse convertToResponse(AppUser appUser) {
+
+        AppUserResponse response = new AppUserResponse();
+
+        response.setId(appUser.getId());
+        response.setEmail(appUser.getEmail());
+        response.setFullName(appUser.getFullName());
+        response.setDesignationCode(appUser.getDesignationCode());
+        response.setLocationId(appUser.getLocationId());
+        response.setCoeLabId(appUser.getCoeLabId());
+        response.setBaseCode(appUser.getBaseCode());
+        response.setManagerId(appUser.getManagerId());
+
+        return response;
+    }
+}
