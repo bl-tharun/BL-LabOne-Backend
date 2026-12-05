@@ -1,11 +1,14 @@
+# Shared settings. Profiles: local (default), staging, prod. Cloud Run sets SPRING_PROFILES_ACTIVE.
 spring:
   application:
     name: labone-backend
+  profiles:
+    default: local
   datasource:
-    # Defaults match a local TiDB playground; staging and production set these from Secret Manager.
-    url: ${DB_URL:jdbc:mysql://localhost:4000/labone}
-    username: ${DB_USERNAME:root}
-    password: ${DB_PASSWORD:}
+    # No defaults: staging and prod must get these from Secret Manager, or startup fails.
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
   jpa:
     open-in-view: false
     hibernate:

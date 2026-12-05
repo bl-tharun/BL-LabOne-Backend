@@ -10,8 +10,7 @@
 /src/main/resources/db/migration/      @bl-tharun @BL-Chirag
 
 # Lead only: access control, audit, build, CI and project rules
-/src/main/java/**/auth/                @bl-tharun
-/src/main/java/**/audit/               @bl-tharun
+/src/main/java/**/security/            @bl-tharun
 /pom.xml                               @bl-tharun
 /.github/                              @bl-tharun
 /CLAUDE.md                             @bl-tharun

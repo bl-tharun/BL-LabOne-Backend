@@ -1,0 +1,6 @@
+# Local development against a TiDB playground (tiup playground) on port 4000.
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:4000/labone}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}

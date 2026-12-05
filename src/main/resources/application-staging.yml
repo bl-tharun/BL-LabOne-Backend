@@ -1,0 +1,5 @@
+# Cloud Run staging.
+logging:
+  structured:
+    format:
+      console: ecs         # JSON logs (NFR-12)
