@@ -9,7 +9,7 @@ public final class AppConstants {
     public static final String API = "/api/v1";
 
     // API Paths
-    public static final String APP_USER_API = API + "/app-users";
+    public static final String APP_USER_API = API + "/users";
     public static final String DESIGNATION_API = API + "/designations";
     public static final String LOCATION_API = API + "/locations";
     public static final String COE_LAB_API = API + "/coe-labs";

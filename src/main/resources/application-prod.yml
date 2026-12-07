@@ -1,4 +1,4 @@
-# Cloud Run production.
+# Render production (D-32).
 logging:
   structured:
     format:

@@ -1,11 +1,11 @@
-# Shared settings. Profiles: local (default), staging, prod. Cloud Run sets SPRING_PROFILES_ACTIVE.
+# Shared settings. Profiles: local (default), staging, prod. Render sets SPRING_PROFILES_ACTIVE.
 spring:
   application:
     name: labone-backend
   profiles:
     default: local
   datasource:
-    # No defaults: staging and prod must get these from Secret Manager, or startup fails.
+    # No defaults: staging and prod get these from Render environment variables, or startup fails.
     url: ${DB_URL}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
@@ -20,7 +20,7 @@ spring:
       enabled: true        # RFC 9457 bodies for framework errors
 
 server:
-  port: ${PORT:8080}       # Cloud Run sets PORT
+  port: ${PORT:8080}       # Render sets PORT
 
 management:
   endpoint:

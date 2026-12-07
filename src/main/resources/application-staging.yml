@@ -1,4 +1,4 @@
-# Cloud Run staging.
+# Render staging (D-32).
 logging:
   structured:
     format:
