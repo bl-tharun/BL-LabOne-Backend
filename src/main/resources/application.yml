@@ -18,9 +18,35 @@ spring:
   mvc:
     problemdetails:
       enabled: true        # RFC 9457 bodies for framework errors
+  security:
+    oauth2:
+      client:
+        registration:
+          google:
+            # Google uses OIDC (openid scope triggers OidcUserService).
+            # No defaults: staging and prod must get these from Secret Manager.
+            client-id: ${GOOGLE_CLIENT_ID}
+            client-secret: ${GOOGLE_CLIENT_SECRET}
+            scope:
+              - openid
+              - profile
+              - email
+          github:
+            # GitHub uses OAuth2 (user:email included so primary email can be read).
+            client-id: ${GITHUB_CLIENT_ID}
+            client-secret: ${GITHUB_CLIENT_SECRET}
+            scope:
+              - read:user
+              - user:email
 
 server:
   port: ${PORT:8080}       # Cloud Run sets PORT
+  forward-headers-strategy: framework
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        same-site: lax
 
 management:
   endpoint:
