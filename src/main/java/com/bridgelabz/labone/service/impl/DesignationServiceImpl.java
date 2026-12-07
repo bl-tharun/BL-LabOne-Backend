@@ -1,18 +1,17 @@
 
 package com.bridgelabz.labone.service.impl;
 
-import com.bridgelabz.labone.dto.request.DesignationRequest;
 import com.bridgelabz.labone.dto.response.DesignationResponse;
 import com.bridgelabz.labone.entity.Designation;
 import com.bridgelabz.labone.repository.DesignationRepository;
 import com.bridgelabz.labone.service.DesignationService;
 
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 @Service
 public class DesignationServiceImpl implements DesignationService {
@@ -21,32 +20,6 @@ public class DesignationServiceImpl implements DesignationService {
 
     public DesignationServiceImpl(DesignationRepository designationRepository) {
         this.designationRepository = designationRepository;
-    }
-
-    @Override
-    public DesignationResponse createDesignation(DesignationRequest request) {
-
-        if (designationRepository.existsById(request.getCode())) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, "Designation code already exists");
-        }
-
-        if (designationRepository.existsByName(request.getName())) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, "Designation name already exists");
-        }
-
-        Designation designation = new Designation();
-
-        designation.setCode(request.getCode());
-        designation.setName(request.getName());
-        designation.setRank(request.getRank());
-        designation.setHomeView(request.getHomeView());
-        designation.setLogsTime(request.getLogsTime());
-
-        Designation savedDesignation = designationRepository.save(designation);
-
-        return convertToResponse(savedDesignation);
     }
 
     @Override
@@ -60,48 +33,13 @@ public class DesignationServiceImpl implements DesignationService {
     }
 
     @Override
-    public List<DesignationResponse> getAllDesignations() {
+    public Page<DesignationResponse> getAllDesignations(String q, Pageable pageable) {
 
-        return designationRepository.findAll()
-                .stream()
-                .map(this::convertToResponse)
-                .toList();
-    }
+        Page<Designation> page = (q == null || q.isBlank())
+                ? designationRepository.findAll(pageable)
+                : designationRepository.findByCodeContainingIgnoreCaseOrNameContainingIgnoreCase(q.strip(), q.strip(), pageable);
 
-    @Override
-    public DesignationResponse updateDesignation(String code,
-                                                 DesignationRequest request) {
-
-        Designation designation = designationRepository.findById(code)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Designation not found"));
-
-        if (!designation.getName().equals(request.getName())
-                && designationRepository.existsByName(request.getName())) {
-
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, "Designation name already exists");
-        }
-
-        designation.setName(request.getName());
-        designation.setRank(request.getRank());
-        designation.setHomeView(request.getHomeView());
-        designation.setLogsTime(request.getLogsTime());
-
-        Designation updatedDesignation = designationRepository.save(designation);
-
-        return convertToResponse(updatedDesignation);
-    }
-
-    @Override
-    @Transactional
-    public void deleteDesignation(String code) {
-
-        Designation designation = designationRepository.findById(code)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Designation not found"));
-
-        designationRepository.delete(designation);
+        return page.map(this::convertToResponse);
     }
 
     private DesignationResponse convertToResponse(Designation designation) {

@@ -4,13 +4,15 @@ package com.bridgelabz.labone.service;
 import com.bridgelabz.labone.dto.request.AppUserRequest;
 import com.bridgelabz.labone.dto.response.AppUserResponse;
 
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 public interface AppUserService {
 
     AppUserResponse createAppUser(AppUserRequest request);
 
-    List<AppUserResponse> getAllAppUsers();
+    /** One page of appusers; q (optional) matches name or email, case-insensitively. */
+    Page<AppUserResponse> getAllAppUsers(String q, Pageable pageable);
 
     AppUserResponse getAppUserById(String id);
 

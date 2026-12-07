@@ -18,7 +18,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import java.util.UUID;
 
 @Service
@@ -95,12 +96,13 @@ public class CoeLabServiceImpl implements CoeLabService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<CoeLabResponse> getAllCoeLabs() {
+    public Page<CoeLabResponse> getAllCoeLabs(String q, Pageable pageable) {
 
-        return coeLabRepository.findAll()
-                .stream()
-                .map(this::convertToResponse)
-                .toList();
+        Page<CoeLab> page = (q == null || q.isBlank())
+                ? coeLabRepository.findAll(pageable)
+                : coeLabRepository.findByCodeContainingIgnoreCaseOrNameContainingIgnoreCase(q.strip(), q.strip(), pageable);
+
+        return page.map(this::convertToResponse);
     }
 
     @Override

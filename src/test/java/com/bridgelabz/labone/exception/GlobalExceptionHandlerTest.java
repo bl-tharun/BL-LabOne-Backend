@@ -9,7 +9,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import org.junit.jupiter.api.Test;
+import java.util.List;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.core.TypeInformation;
+import org.springframework.data.core.PropertyReferenceException;
 import org.springframework.http.MediaType;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.web.servlet.MockMvc;
@@ -66,6 +69,12 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void unknownSortFieldIs400() throws Exception {
+        mvc.perform(get("/bad-sort")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Cannot sort by 'nope'"));
+    }
+
+    @Test
     void unexpectedIs500WithoutLeakingMessage() throws Exception {
         mvc.perform(get("/boom")).andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.detail").value("Something went wrong"));
@@ -104,6 +113,11 @@ class GlobalExceptionHandlerTest {
 
         @PostMapping("/validate")
         void validate(@Valid @RequestBody TaskRequest request) {
+        }
+
+        @GetMapping("/bad-sort")
+        void badSort() {
+            throw new PropertyReferenceException("nope", TypeInformation.of(TaskRequest.class), List.of());
         }
 
         @GetMapping("/boom")

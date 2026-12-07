@@ -11,8 +11,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.util.List;
-import java.util.stream.Collectors;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 @Service
 public class AppUserServiceImpl implements AppUserService {
@@ -51,12 +51,13 @@ public class AppUserServiceImpl implements AppUserService {
 
     // Get All App Users
     @Override
-    public List<AppUserResponse> getAllAppUsers() {
+    public Page<AppUserResponse> getAllAppUsers(String q, Pageable pageable) {
 
-        return appUserRepository.findAll()
-                .stream()
-                .map(this::convertToResponse)
-                .collect(Collectors.toList());
+        Page<AppUser> page = (q == null || q.isBlank())
+                ? appUserRepository.findAll(pageable)
+                : appUserRepository.findByFullNameContainingIgnoreCaseOrEmailContainingIgnoreCase(q.strip(), q.strip(), pageable);
+
+        return page.map(this::convertToResponse);
     }
 
     // Get App User By ID

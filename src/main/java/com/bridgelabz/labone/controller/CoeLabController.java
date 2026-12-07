@@ -1,17 +1,14 @@
-
 package com.bridgelabz.labone.controller;
 
 import com.bridgelabz.labone.constant.AppConstants;
 import com.bridgelabz.labone.dto.request.CoeLabRequest;
 import com.bridgelabz.labone.dto.response.CoeLabResponse;
-import com.bridgelabz.labone.response.APIResponse;
 import com.bridgelabz.labone.service.CoeLabService;
 
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
 
 @RestController
 @RequestMapping(AppConstants.COE_LAB_API)
@@ -23,75 +20,31 @@ public class CoeLabController {
         this.coeLabService = coeLabService;
     }
 
-    // Create CoeLab
     @PostMapping
-    public ResponseEntity<APIResponse<CoeLabResponse>> createCoeLab(
-            @RequestBody CoeLabRequest request) {
-
-        CoeLabResponse response =
-                coeLabService.createCoeLab(request);
-
-        APIResponse<CoeLabResponse> apiResponse =
-                APIResponse.created("CoeLab created successfully", response);
-
-        return new ResponseEntity<>(apiResponse, HttpStatus.CREATED);
+    @ResponseStatus(HttpStatus.CREATED)
+    public CoeLabResponse createCoeLab(@RequestBody CoeLabRequest request) {
+        return coeLabService.createCoeLab(request);
     }
 
-    // Get CoeLab By ID
-    @GetMapping("/{id}")
-    public ResponseEntity<APIResponse<CoeLabResponse>> getCoeLabById(
-            @PathVariable String id) {
-
-        CoeLabResponse response =
-                coeLabService.getCoeLabById(id);
-
-        APIResponse<CoeLabResponse> apiResponse =
-                APIResponse.ok("CoeLab retrieved successfully", response);
-
-        return ResponseEntity.ok(apiResponse);
-    }
-
-    // Get All CoeLabs
+    // Paged and searchable (D-39): ?q=&page=0&size=25&sort=name,asc
     @GetMapping
-    public ResponseEntity<APIResponse<List<CoeLabResponse>>> getAllCoeLabs() {
-
-        List<CoeLabResponse> response =
-                coeLabService.getAllCoeLabs();
-
-        APIResponse<List<CoeLabResponse>> apiResponse =
-                APIResponse.ok("CoeLabs retrieved successfully", response);
-
-        return ResponseEntity.ok(apiResponse);
+    public PagedModel<CoeLabResponse> getAllCoeLabs(@RequestParam(required = false) String q, Pageable pageable) {
+        return new PagedModel<>(coeLabService.getAllCoeLabs(q, pageable));
     }
 
-    // Update CoeLab
+    @GetMapping("/{id}")
+    public CoeLabResponse getCoeLabById(@PathVariable String id) {
+        return coeLabService.getCoeLabById(id);
+    }
+
     @PutMapping("/{id}")
-    public ResponseEntity<APIResponse<CoeLabResponse>> updateCoeLab(
-            @PathVariable String id,
-            @RequestBody CoeLabRequest request) {
-
-        CoeLabResponse response =
-                coeLabService.updateCoeLab(id, request);
-
-        APIResponse<CoeLabResponse> apiResponse =
-                APIResponse.ok("CoeLab updated successfully", response);
-
-        return ResponseEntity.ok(apiResponse);
+    public CoeLabResponse updateCoeLab(@PathVariable String id, @RequestBody CoeLabRequest request) {
+        return coeLabService.updateCoeLab(id, request);
     }
 
-    // Delete CoeLab
     @DeleteMapping("/{id}")
-    public ResponseEntity<APIResponse<Void>> deleteCoeLab(
-            @PathVariable String id) {
-
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteCoeLab(@PathVariable String id) {
         coeLabService.deleteCoeLab(id);
-
-        APIResponse<Void> apiResponse =
-                APIResponse.success(
-                        HttpStatus.OK.value(),
-                        "CoeLab deleted successfully"
-                );
-
-        return ResponseEntity.ok(apiResponse);
     }
 }

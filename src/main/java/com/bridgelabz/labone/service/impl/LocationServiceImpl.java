@@ -12,7 +12,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import java.util.UUID;
 
 @Service
@@ -60,12 +61,13 @@ public class LocationServiceImpl implements LocationService {
     }
 
     @Override
-    public List<LocationResponse> getAllLocations() {
+    public Page<LocationResponse> getAllLocations(String q, Pageable pageable) {
 
-        return locationRepository.findAll()
-                .stream()
-                .map(this::convertToResponse)
-                .toList();
+        Page<Location> page = (q == null || q.isBlank())
+                ? locationRepository.findAll(pageable)
+                : locationRepository.findByCodeContainingIgnoreCaseOrNameContainingIgnoreCase(q.strip(), q.strip(), pageable);
+
+        return page.map(this::convertToResponse);
     }
 
     @Override

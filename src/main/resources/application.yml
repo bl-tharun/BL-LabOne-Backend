@@ -18,6 +18,11 @@ spring:
   mvc:
     problemdetails:
       enabled: true        # RFC 9457 bodies for framework errors
+  data:
+    web:
+      pageable:
+        default-page-size: 25   # lists are paged ?page=0&size=25&sort=field,asc (D-39)
+        max-page-size: 100
 
 server:
   port: ${PORT:8080}       # Render sets PORT
