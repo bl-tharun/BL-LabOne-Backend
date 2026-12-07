@@ -7,8 +7,13 @@ import com.bridgelabz.labone.entity.AppUser;
 import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.service.AppUserService;
 
+import java.time.Instant;
+import java.util.Locale;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import org.springframework.data.domain.Page;
@@ -16,6 +21,8 @@ import org.springframework.data.domain.Pageable;
 
 @Service
 public class AppUserServiceImpl implements AppUserService {
+
+    private static final String STATUS_ACTIVE = "ACTIVE";
 
     private final AppUserRepository appUserRepository;
 
@@ -116,6 +123,40 @@ public class AppUserServiceImpl implements AppUserService {
                 ));
 
         appUserRepository.delete(appUser);
+    }
+
+    @Override
+    @Transactional
+    public AppUser authenticateGoogleUser(String email, String googleSubject) {
+        if (email == null || email.isBlank() || googleSubject == null || googleSubject.isBlank()) {
+            throw new BadCredentialsException("Google account email and subject are required");
+        }
+        // V1 schema uses utf8mb4_bin collation, so emails are normalized to lower-case before lookup.
+        String normalizedEmail = email.strip().toLowerCase(Locale.ROOT);
+        AppUser user = appUserRepository.findByEmail(normalizedEmail)
+                .orElseThrow(() -> new BadCredentialsException("User account is not provisioned"));
+
+        if (!STATUS_ACTIVE.equalsIgnoreCase(user.getStatus())) {
+            throw new DisabledException("User account is deactivated");
+        }
+        // Prevent account takeover if a different Google subject ever attempts to claim the same email.
+        if (user.getGoogleSubject() != null && !user.getGoogleSubject().equals(googleSubject)) {
+            throw new BadCredentialsException("Google account does not match provisioned identity");
+        }
+        user.setGoogleSubject(googleSubject);
+        user.setLastLoginAt(Instant.now());
+        return appUserRepository.save(user);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AppUser getActiveUserById(String id) {
+        AppUser user = appUserRepository.findById(id)
+                .orElseThrow(() -> new BadCredentialsException("User account is not provisioned"));
+        if (!STATUS_ACTIVE.equalsIgnoreCase(user.getStatus())) {
+            throw new DisabledException("User account is deactivated");
+        }
+        return user;
     }
 
     // Convert Entity to Response DTO

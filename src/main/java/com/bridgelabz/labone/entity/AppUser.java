@@ -6,6 +6,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Id;
 import jakarta.persistence.Column;
 import jakarta.persistence.PrePersist;
+import java.time.Instant;
 import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -43,6 +44,15 @@ public class AppUser {
     @Column(name = "manager_id", length = 36)
     private String managerId;
 
+    @Column(name = "status", length = 20, nullable = false)
+    private String status = "ACTIVE";
+
+    @Column(name = "google_subject", length = 255, unique = true)
+    private String googleSubject;
+
+    @Column(name = "last_login_at")
+    private Instant lastLoginAt;
+
     public AppUser() {
     }
 
@@ -50,6 +60,9 @@ public class AppUser {
     public void generateId() {
         if (this.id == null) {
             this.id = UUID.randomUUID().toString();
+        }
+        if (this.status == null || this.status.isBlank()) {
+            this.status = "ACTIVE";
         }
     }
 
@@ -115,5 +128,29 @@ public class AppUser {
 
     public void setManagerId(String managerId) {
         this.managerId = managerId;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
+    }
+
+    public String getGoogleSubject() {
+        return googleSubject;
+    }
+
+    public void setGoogleSubject(String googleSubject) {
+        this.googleSubject = googleSubject;
+    }
+
+    public Instant getLastLoginAt() {
+        return lastLoginAt;
+    }
+
+    public void setLastLoginAt(Instant lastLoginAt) {
+        this.lastLoginAt = lastLoginAt;
     }
 }
