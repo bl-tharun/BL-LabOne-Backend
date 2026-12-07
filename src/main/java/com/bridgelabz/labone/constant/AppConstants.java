@@ -13,6 +13,11 @@ public final class AppConstants {
     public static final String DESIGNATION_API = API + "/designations";
     public static final String LOCATION_API = API + "/locations";
     public static final String COE_LAB_API = API + "/coe-labs";
+    // Timesheet Day API
+    public static final String TIMESHEET_DAY_API = API + "/timesheet-days";
+    // Timesheet Entry API
+    public static final String TIMESHEET_ENTRY_API = API + "/timesheet-entries";
+    public static final String PROJECT_API = API + "/projects";
 
     /**
      * Dates are stored in UTC and shown in IST (NFR-10).
