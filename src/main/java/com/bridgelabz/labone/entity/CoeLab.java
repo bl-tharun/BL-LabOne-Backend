@@ -3,12 +3,15 @@ package com.bridgelabz.labone.entity;
 
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "coe_lab")
 public class CoeLab {
 
     @Id
+    @JdbcTypeCode(SqlTypes.CHAR) // CHAR(36) column; Hibernate would expect VARCHAR
     @Column(name = "id", length = 36, nullable = false)
     private String id;
 

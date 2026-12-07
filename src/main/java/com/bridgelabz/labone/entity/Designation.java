@@ -14,7 +14,8 @@ public class Designation {
     @Column(name = "name", length = 120, nullable = false, unique = true)
     private String name;
 
-    @Column(name = "rank", nullable = false)
+    // the column is nrank because RANK is a reserved word in MySQL 8
+    @Column(name = "nrank", nullable = false)
     private Short rank;
 
     @Column(name = "home_view", length = 80, nullable = false)

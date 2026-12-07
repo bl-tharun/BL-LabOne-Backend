@@ -7,12 +7,15 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Column;
 import jakarta.persistence.PrePersist;
 import java.util.UUID;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "app_user")
 public class AppUser {
 
     @Id
+    @JdbcTypeCode(SqlTypes.CHAR) // CHAR(36) column; Hibernate would expect VARCHAR
     @Column(name = "id", length = 36, nullable = false)
     private String id;
 
@@ -25,15 +28,18 @@ public class AppUser {
     @Column(name = "designation_code", length = 40, nullable = false)
     private String designationCode;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "location_id", length = 36)
     private String locationId;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "coe_lab_id", length = 36)
     private String coeLabId;
 
     @Column(name = "base_code", length = 40)
     private String baseCode;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "manager_id", length = 36)
     private String managerId;
 
