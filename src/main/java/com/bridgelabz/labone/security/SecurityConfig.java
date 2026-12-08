@@ -3,65 +3,59 @@ package com.bridgelabz.labone.security;
 import com.bridgelabz.labone.constant.AppConstants;
 import com.bridgelabz.labone.dto.response.MeResponse;
 import com.bridgelabz.labone.service.AppUserService;
-import jakarta.servlet.FilterChain;
-import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.util.List;
-import java.util.function.Supplier;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.convert.converter.Converter;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
+import org.springframework.security.authentication.AbstractAuthenticationToken;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.AuthenticationException;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
-import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
-import org.springframework.security.oauth2.client.web.DefaultOAuth2AuthorizationRequestResolver;
-import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter;
-import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestResolver;
-import org.springframework.security.oauth2.client.web.OAuth2LoginAuthenticationFilter;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
-import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
-import org.springframework.security.web.csrf.CsrfToken;
-import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
-import org.springframework.security.web.csrf.CsrfTokenRequestHandler;
-import org.springframework.security.web.csrf.XorCsrfTokenRequestAttributeHandler;
-import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
-import org.springframework.web.filter.OncePerRequestFilter;
-import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Configures Google-only OAuth2/OIDC login, SPA CSRF, per-request active-user refresh, CORS, and RFC 9457 errors.
+ * Configures stateless HS256 bearer-JWT security, per-request active-user lookup, CORS, and RFC 9457 error responses.
  */
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
+@EnableConfigurationProperties(AuthProperties.class)
 public class SecurityConfig {
 
-    private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
     private static final String GENERIC_ACCESS_DENIED = "You don't have access to LabOne";
+    private static final int MIN_JWT_SECRET_BYTES = 32;
 
     private static final String[] PUBLIC_ENDPOINTS = {
             "/actuator/health",
@@ -70,80 +64,47 @@ public class SecurityConfig {
             "/swagger-ui/**",
             "/swagger-ui.html",
             "/webjars/**",
-            "/oauth2/**",
-            "/login/**",
             "/error"
     };
 
     @Bean
-    public Clock clock() {
-        return Clock.systemUTC();
+    public JwtEncoder appJwtEncoder(AuthProperties authProperties) {
+        return NimbusJwtEncoder.withSecretKey(hmacSecretKey(authProperties)).build();
+    }
+
+    @Bean
+    public JwtDecoder appJwtDecoder(AuthProperties authProperties) {
+        return NimbusJwtDecoder.withSecretKey(hmacSecretKey(authProperties))
+                .macAlgorithm(MacAlgorithm.HS256)
+                .build();
     }
 
     @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
-            ClientRegistrationRepository clientRegistrationRepository,
-            GoogleOidcUserService googleOidcUserService,
+            JwtDecoder appJwtDecoder,
             AppUserService appUserService,
-            ObjectMapper objectMapper,
-            @Value("${app.security.hosted-domain:}") String hostedDomain,
-            @Value("${app.security.frontend-url}") String frontendUrl,
-            @Value("${server.servlet.session.cookie.same-site:none}") String cookieSameSite,
-            @Value("${server.servlet.session.cookie.secure:true}") boolean cookieSecure) {
+            ObjectMapper objectMapper) {
         AuthenticationEntryPoint apiEntryPoint = problemAuthenticationEntryPoint(objectMapper);
         AccessDeniedHandler accessDeniedHandler = problemAccessDeniedHandler(objectMapper);
-        CookieCsrfTokenRepository csrfRepository = CookieCsrfTokenRepository.withHttpOnlyFalse();
-        csrfRepository.setCookieCustomizer(cookie -> cookie.sameSite(cookieSameSite).secure(cookieSecure));
 
         return http
-                // Follow Spring Security 7 SPA CSRF pattern while supporting both XSRF-TOKEN cookie reads
-                // (same-site) and GET /api/v1/auth/csrf JSON token reads (cross-site Render SPA).
-                .csrf(csrf -> csrf
-                        .spa()
-                        .csrfTokenRepository(csrfRepository)
-                        .csrfTokenRequestHandler(spaAndCrossSiteCsrfHandler())
-                )
+                .csrf(AbstractHttpConfigurer::disable)
                 .cors(Customizer.withDefaults())
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .exceptionHandling(exceptions -> exceptions
+                        .authenticationEntryPoint(apiEntryPoint)
+                        .accessDeniedHandler(accessDeniedHandler))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.GET, AppConstants.AUTH_API + "/csrf").permitAll()
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, AppConstants.AUTH_API + "/google").permitAll()
                         .requestMatchers(PUBLIC_ENDPOINTS).permitAll()
-                        .anyRequest().authenticated()
-                )
-                .oauth2Login(oauth2 -> oauth2
-                        .authorizationEndpoint(auth -> auth
-                                .authorizationRequestResolver(
-                                        googleAuthorizationRequestResolver(clientRegistrationRepository, hostedDomain)))
-                        .userInfoEndpoint(userInfo -> userInfo.oidcUserService(googleOidcUserService))
-                        .defaultSuccessUrl(frontendUrl, true)
-                        .failureHandler((request, response, exception) -> {
-                            log.warn("OAuth2 login failure: {}", exception.getMessage());
-                            String targetUrl = UriComponentsBuilder.fromUriString(frontendUrl)
-                                    .queryParam("authError", GENERIC_ACCESS_DENIED)
-                                    .build()
-                                    .encode()
-                                    .toUriString();
-                            response.sendRedirect(targetUrl);
-                        })
-                )
-                .logout(logout -> logout
-                        .logoutUrl(AppConstants.AUTH_API + "/logout")
-                        .invalidateHttpSession(true)
-                        .clearAuthentication(true)
-                        .deleteCookies("JSESSIONID", "XSRF-TOKEN")
-                        .logoutSuccessHandler((request, response, authentication) ->
-                                response.setStatus(HttpStatus.NO_CONTENT.value()))
-                )
-                .exceptionHandling(ex -> ex
-                        // Return RFC 9457 problem+json for API callers instead of redirecting to Google login.
-                        .defaultAuthenticationEntryPointFor(
-                                apiEntryPoint,
-                                PathPatternRequestMatcher.pathPattern(AppConstants.API + "/**")
-                        )
-                        .accessDeniedHandler(accessDeniedHandler)
-                )
-                .addFilterAfter(activeUserEnforcementFilter(appUserService, apiEntryPoint),
-                        OAuth2LoginAuthenticationFilter.class)
+                        .anyRequest().authenticated())
+                .oauth2ResourceServer(oauth2 -> oauth2
+                        .authenticationEntryPoint(apiEntryPoint)
+                        .jwt(jwt -> jwt
+                                .decoder(appJwtDecoder)
+                                .jwtAuthenticationConverter(activeUserJwtConverter(appUserService))))
                 .build();
     }
 
@@ -151,87 +112,44 @@ public class SecurityConfig {
     public CorsConfigurationSource corsConfigurationSource(
             @Value("${app.cors.allowed-origins}") List<String> allowedOrigins) {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(allowedOrigins.stream().map(String::trim).filter(s -> !s.isEmpty()).toList());
+        List<String> normalizedOrigins = allowedOrigins.stream()
+                .map(String::trim)
+                .filter(origin -> !origin.isEmpty())
+                .toList();
+        config.setAllowedOrigins(normalizedOrigins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(List.of("Content-Type", "X-XSRF-TOKEN"));
-        config.setAllowCredentials(true);
-        config.setMaxAge(3600L);
+        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept"));
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration(AppConstants.API + "/**", config);
         return source;
     }
 
-    private CsrfTokenRequestHandler spaAndCrossSiteCsrfHandler() {
-        XorCsrfTokenRequestAttributeHandler xorHandler = new XorCsrfTokenRequestAttributeHandler();
-        xorHandler.setCsrfRequestAttributeName(null);
-        CsrfTokenRequestAttributeHandler plainHandler = new CsrfTokenRequestAttributeHandler();
-
-        return new CsrfTokenRequestHandler() {
-            @Override
-            public void handle(HttpServletRequest request, HttpServletResponse response, Supplier<CsrfToken> csrfToken) {
-                xorHandler.handle(request, response, csrfToken);
+    private Converter<Jwt, AbstractAuthenticationToken> activeUserJwtConverter(AppUserService appUserService) {
+        return jwt -> {
+            String userId = jwt.getSubject();
+            if (userId == null || userId.isBlank()) {
+                throw new BadCredentialsException(GENERIC_ACCESS_DENIED);
             }
-
-            @Override
-            public String resolveCsrfTokenValue(HttpServletRequest request, CsrfToken csrfToken) {
-                String decoded = xorHandler.resolveCsrfTokenValue(request, csrfToken);
-                return decoded != null ? decoded : plainHandler.resolveCsrfTokenValue(request, csrfToken);
-            }
+            // Re-resolve active status, designation, and §2 scope per request so promotions or
+            // deactivations apply immediately without waiting for token expiry (AUTH-03, AUTH-05).
+            MeResponse profile = appUserService.getActiveUserProfile(userId);
+            List<GrantedAuthority> authorities = List.of(
+                    new SimpleGrantedAuthority("ROLE_" + profile.designation().code()));
+            return new UsernamePasswordAuthenticationToken(profile, jwt, authorities);
         };
     }
 
-    private OAuth2AuthorizationRequestResolver googleAuthorizationRequestResolver(
-            ClientRegistrationRepository registrations,
-            String hostedDomain) {
-        DefaultOAuth2AuthorizationRequestResolver resolver = new DefaultOAuth2AuthorizationRequestResolver(
-                registrations, OAuth2AuthorizationRequestRedirectFilter.DEFAULT_AUTHORIZATION_REQUEST_BASE_URI);
-        resolver.setAuthorizationRequestCustomizer(builder -> {
-            // Send hd hint to Google so the account chooser emphasizes the company Workspace domain (AUTH-01).
-            if (hostedDomain != null && !hostedDomain.isBlank()) {
-                builder.additionalParameters(params -> params.put("hd", hostedDomain));
-            }
-        });
-        return resolver;
-    }
-
-    private OncePerRequestFilter activeUserEnforcementFilter(
-            AppUserService appUserService,
-            AuthenticationEntryPoint entryPoint) {
-        return new OncePerRequestFilter() {
-            @Override
-            protected void doFilterInternal(
-                    HttpServletRequest request,
-                    HttpServletResponse response,
-                    FilterChain filterChain) throws ServletException, IOException {
-                Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-                if (authentication instanceof OAuth2AuthenticationToken oauthToken
-                        && oauthToken.getPrincipal() instanceof GoogleOidcUserService.AppOidcUser appOidcUser) {
-                    try {
-                        // Re-resolve active status, designation, and §2 scope per request so promotions or
-                        // deactivations apply immediately without waiting for re-login (AUTH-03, AUTH-05).
-                        MeResponse freshProfile = appUserService.getActiveUserProfile(appOidcUser.userId());
-                        GoogleOidcUserService.AppOidcUser refreshedPrincipal =
-                                new GoogleOidcUserService.AppOidcUser(appOidcUser, freshProfile);
-                        OAuth2AuthenticationToken refreshedAuth = new OAuth2AuthenticationToken(
-                                refreshedPrincipal,
-                                refreshedPrincipal.getAuthorities(),
-                                oauthToken.getAuthorizedClientRegistrationId()
-                        );
-                        SecurityContextHolder.getContext().setAuthentication(refreshedAuth);
-                    } catch (AuthenticationException ex) {
-                        SecurityContextHolder.clearContext();
-                        HttpSession session = request.getSession(false);
-                        if (session != null) {
-                            session.invalidate();
-                        }
-                        entryPoint.commence(request, response, ex);
-                        return;
-                    }
-                }
-                filterChain.doFilter(request, response);
-            }
-        };
+    private SecretKey hmacSecretKey(AuthProperties authProperties) {
+        String secret = authProperties.jwt() != null ? authProperties.jwt().secret() : null;
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("JWT_SECRET must be configured");
+        }
+        byte[] keyBytes = secret.getBytes(StandardCharsets.UTF_8);
+        if (keyBytes.length < MIN_JWT_SECRET_BYTES) {
+            throw new IllegalStateException("JWT_SECRET must be at least 32 bytes for HS256");
+        }
+        return new SecretKeySpec(keyBytes, "HmacSHA256");
     }
 
     private AuthenticationEntryPoint problemAuthenticationEntryPoint(ObjectMapper objectMapper) {
