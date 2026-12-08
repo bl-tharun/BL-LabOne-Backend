@@ -14,5 +14,7 @@ public interface CoeLabRepository extends JpaRepository<CoeLab, String> {
 
     boolean existsByName(String name);
 
+    boolean existsByHeadUserId(String userId);
+
     Page<CoeLab> findByCodeContainingIgnoreCaseOrNameContainingIgnoreCase(String code, String name, Pageable pageable);
 }
