@@ -23,6 +23,10 @@ import com.bridgelabz.labone.dto.response.DesignationResponse;
 import com.bridgelabz.labone.entity.AppUser;
 import com.bridgelabz.labone.exception.GlobalExceptionHandler;
 import com.bridgelabz.labone.repository.AppUserRepository;
+import com.bridgelabz.labone.repository.CoeLabRepository;
+import com.bridgelabz.labone.repository.DesignationRepository;
+import com.bridgelabz.labone.repository.SkillRepository;
+import com.bridgelabz.labone.repository.UserSkillRepository;
 import com.bridgelabz.labone.service.AppUserService;
 import com.bridgelabz.labone.service.DesignationService;
 import com.bridgelabz.labone.service.impl.AppUserServiceImpl;
@@ -396,6 +400,26 @@ class SecurityConfigTest {
         @Bean
         AppUserRepository appUserRepository() {
             return mock(AppUserRepository.class);
+        }
+
+        @Bean
+        DesignationRepository designationRepository() {
+            return mock(DesignationRepository.class);
+        }
+
+        @Bean
+        SkillRepository skillRepository() {
+            return mock(SkillRepository.class);
+        }
+
+        @Bean
+        UserSkillRepository userSkillRepository() {
+            return mock(UserSkillRepository.class);
+        }
+
+        @Bean
+        CoeLabRepository coeLabRepository() {
+            return mock(CoeLabRepository.class);
         }
 
         @Bean

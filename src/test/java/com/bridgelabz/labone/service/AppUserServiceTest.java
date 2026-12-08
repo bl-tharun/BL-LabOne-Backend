@@ -1,0 +1,294 @@
+package com.bridgelabz.labone.service;
+
+import com.bridgelabz.labone.dto.request.AppUserRequest;
+import com.bridgelabz.labone.dto.request.UserSkillRequest;
+import com.bridgelabz.labone.entity.AppUser;
+import com.bridgelabz.labone.entity.Designation;
+import com.bridgelabz.labone.entity.Skill;
+import com.bridgelabz.labone.entity.UserSkill;
+import com.bridgelabz.labone.exception.BusinessRuleException;
+import com.bridgelabz.labone.exception.ConflictException;
+import com.bridgelabz.labone.exception.ResourceNotFoundException;
+import com.bridgelabz.labone.repository.AppUserRepository;
+import com.bridgelabz.labone.repository.CoeLabRepository;
+import com.bridgelabz.labone.repository.DesignationRepository;
+import com.bridgelabz.labone.repository.SkillRepository;
+import com.bridgelabz.labone.repository.UserSkillRepository;
+import com.bridgelabz.labone.service.impl.AppUserServiceImpl;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.core.PropertyReferenceException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.never;
+
+@ExtendWith(MockitoExtension.class)
+class AppUserServiceTest {
+
+    @Mock AppUserRepository appUserRepository;
+    @Mock DesignationRepository designationRepository;
+    @Mock SkillRepository skillRepository;
+    @Mock UserSkillRepository userSkillRepository;
+    @Mock CoeLabRepository coeLabRepository;
+
+    @InjectMocks AppUserServiceImpl service;
+
+    private AppUser manager;
+    private AppUser user;
+    private Designation ceoDesig;
+    private Designation seDesig;
+
+    @BeforeEach
+    void setUp() {
+        ceoDesig = new Designation();
+        ceoDesig.setCode("CEO");
+        ceoDesig.setRank((short) 100);
+
+        seDesig = new Designation();
+        seDesig.setCode("SE");
+        seDesig.setRank((short) 20);
+
+        manager = new AppUser();
+        manager.setId("manager-id");
+        manager.setStatus("ACTIVE");
+        manager.setDesignationCode("CEO");
+        manager.setManagerId(null);
+
+        user = new AppUser();
+        user.setId("user-id");
+        user.setStatus("ACTIVE");
+        user.setDesignationCode("SE");
+        user.setManagerId("manager-id");
+    }
+
+    // --- validateManager ---
+
+    @Test
+    void createUser_managerNotFound_throws404() {
+        when(appUserRepository.existsByEmail(any())).thenReturn(false);
+        when(appUserRepository.findById("bad-id")).thenReturn(Optional.empty());
+
+        AppUserRequest req = buildRequest("SE", "bad-id");
+        assertThatThrownBy(() -> service.createAppUser(req))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void createUser_managerInactive_throwsBusinessRule() {
+        manager.setStatus("INACTIVE");
+        when(appUserRepository.existsByEmail(any())).thenReturn(false);
+        when(appUserRepository.findById("manager-id")).thenReturn(Optional.of(manager));
+
+        AppUserRequest req = buildRequest("SE", "manager-id");
+        assertThatThrownBy(() -> service.createAppUser(req))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("ACTIVE");
+    }
+
+    @Test
+    void createUser_managerSameRank_throwsBusinessRule() {
+        // CEO (100) trying to manage another CEO (100) — equal rank, should fail
+        AppUser ceoManager = new AppUser();
+        ceoManager.setId("ceo2-id");
+        ceoManager.setStatus("ACTIVE");
+        ceoManager.setDesignationCode("CEO");
+
+        when(appUserRepository.existsByEmail(any())).thenReturn(false);
+        when(appUserRepository.findById("ceo2-id")).thenReturn(Optional.of(ceoManager));
+        when(designationRepository.findById("CEO")).thenReturn(Optional.of(ceoDesig));
+
+        AppUserRequest req = buildRequest("CEO", "ceo2-id");
+        assertThatThrownBy(() -> service.createAppUser(req))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("higher rank");
+    }
+
+    // --- checkNoReportingLoop ---
+
+    @Test
+    void updateUser_reportingLoop_throwsBusinessRule() {
+        // A → B → A would be a loop; user A tries to set manager = B, but B already reports to A
+        AppUser userA = new AppUser();
+        userA.setId("a");
+        userA.setStatus("ACTIVE");
+        userA.setDesignationCode("SE");
+        userA.setManagerId(null);
+
+        AppUser userB = new AppUser();
+        userB.setId("b");
+        userB.setStatus("ACTIVE");
+        userB.setDesignationCode("CEO"); // higher rank
+        userB.setManagerId("a"); // B reports to A
+
+        when(appUserRepository.findById("a")).thenReturn(Optional.of(userA));
+        when(appUserRepository.existsByEmailAndIdNot(any(), eq("a"))).thenReturn(false);
+        when(appUserRepository.findById("b")).thenReturn(Optional.of(userB));
+        when(designationRepository.findById("SE")).thenReturn(Optional.of(seDesig));
+        when(designationRepository.findById("CEO")).thenReturn(Optional.of(ceoDesig));
+
+        AppUserRequest req = buildRequest("SE", "b"); // A tries to report to B → loop
+        req.setEmail("a@test.com");
+        assertThatThrownBy(() -> service.updateAppUser("a", req))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("loop");
+    }
+
+    // --- updateStatus ---
+
+    @Test
+    void deactivate_withActiveDirectReports_throwsConflict() {
+        when(appUserRepository.findById("manager-id")).thenReturn(Optional.of(manager));
+        when(appUserRepository.existsByManagerIdAndStatus("manager-id", "ACTIVE")).thenReturn(true);
+
+        assertThatThrownBy(() -> service.updateStatus("manager-id", "INACTIVE"))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("active direct reports");
+    }
+
+    @Test
+    void deactivate_noActiveDirectReports_succeeds() {
+        when(appUserRepository.findById("manager-id")).thenReturn(Optional.of(manager));
+        when(appUserRepository.existsByManagerIdAndStatus("manager-id", "ACTIVE")).thenReturn(false);
+        when(appUserRepository.save(any())).thenReturn(manager);
+        when(userSkillRepository.findByUserId("manager-id")).thenReturn(List.of());
+
+        service.updateStatus("manager-id", "INACTIVE");
+
+        verify(appUserRepository).save(manager);
+    }
+
+    // --- deleteAppUser ---
+
+    @Test
+    void delete_withDirectReports_throwsConflict() {
+        when(appUserRepository.findById("manager-id")).thenReturn(Optional.of(manager));
+        when(appUserRepository.findByManagerId("manager-id")).thenReturn(List.of(user));
+
+        assertThatThrownBy(() -> service.deleteAppUser("manager-id"))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("direct reports");
+    }
+
+    @Test
+    void delete_isCoeLabHead_throwsConflict() {
+        when(appUserRepository.findById("user-id")).thenReturn(Optional.of(user));
+        when(appUserRepository.findByManagerId("user-id")).thenReturn(List.of());
+        when(coeLabRepository.existsByHeadUserId("user-id")).thenReturn(true);
+
+        assertThatThrownBy(() -> service.deleteAppUser("user-id"))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("CoeLab head");
+    }
+
+    @Test
+    void delete_hasVerifiedSkills_throwsConflict() {
+        when(appUserRepository.findById("user-id")).thenReturn(Optional.of(user));
+        when(appUserRepository.findByManagerId("user-id")).thenReturn(List.of());
+        when(coeLabRepository.existsByHeadUserId("user-id")).thenReturn(false);
+        when(userSkillRepository.existsByVerifiedBy("user-id")).thenReturn(true);
+
+        assertThatThrownBy(() -> service.deleteAppUser("user-id"))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("verified skills");
+    }
+
+    @Test
+    void delete_clean_succeeds() {
+        when(appUserRepository.findById("user-id")).thenReturn(Optional.of(user));
+        when(appUserRepository.findByManagerId("user-id")).thenReturn(List.of());
+        when(coeLabRepository.existsByHeadUserId("user-id")).thenReturn(false);
+        when(userSkillRepository.existsByVerifiedBy("user-id")).thenReturn(false);
+
+        service.deleteAppUser("user-id");
+
+        verify(appUserRepository).delete(user);
+    }
+
+    // --- updateSkills ---
+
+    @Test
+    void updateSkills_duplicateSkillName_throwsBusinessRule() {
+        when(appUserRepository.findById("user-id")).thenReturn(Optional.of(user));
+
+        List<UserSkillRequest> skills = List.of(
+                skillRequest("Java", (short) 3),
+                skillRequest("java", (short) 4)
+        );
+
+        assertThatThrownBy(() -> service.updateSkills("user-id", skills))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("Duplicate skill");
+    }
+
+    @Test
+    void updateSkills_changeLevel_succeeds() {
+        Skill java = new Skill("Java");
+        java.setId((short) 1);
+
+        UserSkill existingSkill = new UserSkill("user-id", (short) 1, (short) 3);
+        when(appUserRepository.findById("user-id")).thenReturn(Optional.of(user));
+        when(userSkillRepository.findByUserId("user-id")).thenReturn(List.of(existingSkill));
+        when(skillRepository.findByNameIgnoreCase("Java")).thenReturn(Optional.of(java));
+        when(userSkillRepository.saveAll(any())).thenReturn(List.of());
+        when(skillRepository.findAllById(any())).thenReturn(List.of(java));
+
+        service.updateSkills("user-id", List.of(skillRequest("Java", (short) 4)));
+
+        verify(userSkillRepository).saveAll(any());
+        verify(userSkillRepository, never()).deleteAll(any(List.class));
+    }
+
+    @Test
+    void updateSkills_newSkillName_insertsWithAppAssignedId() {
+        when(appUserRepository.findById("user-id")).thenReturn(Optional.of(user));
+        when(userSkillRepository.findByUserId("user-id")).thenReturn(List.of());
+        when(skillRepository.findByNameIgnoreCase("Kotlin")).thenReturn(Optional.empty());
+        when(skillRepository.nextId()).thenReturn(4);
+
+        service.updateSkills("user-id", List.of(skillRequest("Kotlin", (short) 2)));
+
+        verify(skillRepository).insert((short) 4, "Kotlin");
+        verify(skillRepository, never()).save(any());
+    }
+
+    // --- getAllAppUsers ---
+
+    @Test
+    void list_unknownSortField_rejectedBeforeQuerying() {
+        assertThatThrownBy(() -> service.getAllAppUsers(null, null, null, null, null, null,
+                PageRequest.of(0, 25, Sort.by("nope"))))
+                .isInstanceOf(PropertyReferenceException.class);
+
+        verifyNoInteractions(appUserRepository);
+    }
+
+    // --- helpers ---
+
+    private AppUserRequest buildRequest(String designationCode, String managerId) {
+        AppUserRequest req = new AppUserRequest();
+        req.setEmail("test@bridgelabz.com");
+        req.setFullName("Test User");
+        req.setDesignationCode(designationCode);
+        req.setManagerId(managerId);
+        return req;
+    }
+
+    private UserSkillRequest skillRequest(String name, short level) {
+        UserSkillRequest req = new UserSkillRequest();
+        req.setSkillName(name);
+        req.setLevel(level);
+        return req;
+    }
+}
