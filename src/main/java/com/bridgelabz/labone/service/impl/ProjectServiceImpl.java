@@ -6,6 +6,8 @@ import com.bridgelabz.labone.entity.Project;
 import com.bridgelabz.labone.repository.ProjectRepository;
 import com.bridgelabz.labone.service.ProjectService;
 
+import lombok.RequiredArgsConstructor;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,13 +17,10 @@ import java.util.List;
 
 @Service
 @Transactional
+@RequiredArgsConstructor
 public class ProjectServiceImpl implements ProjectService {
 
     private final ProjectRepository projectRepository;
-
-    public ProjectServiceImpl(ProjectRepository projectRepository) {
-        this.projectRepository = projectRepository;
-    }
 
     @Override
     public ProjectResponse createProject(ProjectRequest request) {
@@ -43,13 +42,16 @@ public class ProjectServiceImpl implements ProjectService {
                         ? "INTERNAL"
                         : request.getType()
         );
+
         project.setCoeLabId(request.getCoeLabId());
         project.setLeadId(request.getLeadId());
+
         project.setStatus(
                 request.getStatus() == null || request.getStatus().isBlank()
                         ? "PLANNING"
                         : request.getStatus()
         );
+
         project.setStartDate(request.getStartDate());
         project.setEndDate(request.getEndDate());
 

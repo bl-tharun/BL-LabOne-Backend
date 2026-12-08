@@ -7,33 +7,37 @@ import com.bridgelabz.labone.entity.Designation;
 import com.bridgelabz.labone.repository.DesignationRepository;
 import com.bridgelabz.labone.service.DesignationService;
 
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.http.HttpStatus;
-
-import java.util.List;
 
 @Service
+@RequiredArgsConstructor
+@Transactional
 public class DesignationServiceImpl implements DesignationService {
 
     private final DesignationRepository designationRepository;
-
-    public DesignationServiceImpl(DesignationRepository designationRepository) {
-        this.designationRepository = designationRepository;
-    }
 
     @Override
     public DesignationResponse createDesignation(DesignationRequest request) {
 
         if (designationRepository.existsById(request.getCode())) {
             throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, "Designation code already exists");
+                    HttpStatus.CONFLICT,
+                    "Designation code already exists"
+            );
         }
 
         if (designationRepository.existsByName(request.getName())) {
             throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, "Designation name already exists");
+                    HttpStatus.CONFLICT,
+                    "Designation name already exists"
+            );
         }
 
         Designation designation = new Designation();
@@ -44,43 +48,67 @@ public class DesignationServiceImpl implements DesignationService {
         designation.setHomeView(request.getHomeView());
         designation.setLogsTime(request.getLogsTime());
 
-        Designation savedDesignation = designationRepository.save(designation);
+        Designation savedDesignation =
+                designationRepository.save(designation);
 
         return convertToResponse(savedDesignation);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public DesignationResponse getDesignationByCode(String code) {
 
         Designation designation = designationRepository.findById(code)
                 .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Designation not found"));
+                        HttpStatus.NOT_FOUND,
+                        "Designation not found"
+                ));
 
         return convertToResponse(designation);
     }
 
     @Override
-    public List<DesignationResponse> getAllDesignations() {
+    @Transactional(readOnly = true)
+    public Page<DesignationResponse> getAllDesignations(
+            String q,
+            Pageable pageable) {
 
-        return designationRepository.findAll()
-                .stream()
-                .map(this::convertToResponse)
-                .toList();
+        Page<Designation> designations;
+
+        if (q == null || q.isBlank()) {
+            designations = designationRepository.findAll(pageable);
+        } else {
+            String search = q.trim();
+
+            designations = designationRepository
+                    .findByCodeContainingIgnoreCaseOrNameContainingIgnoreCase(
+                            search,
+                            search,
+                            pageable
+                    );
+        }
+
+        return designations.map(this::convertToResponse);
     }
 
     @Override
-    public DesignationResponse updateDesignation(String code,
-                                                 DesignationRequest request) {
+    public DesignationResponse updateDesignation(
+            String code,
+            DesignationRequest request) {
 
         Designation designation = designationRepository.findById(code)
                 .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Designation not found"));
+                        HttpStatus.NOT_FOUND,
+                        "Designation not found"
+                ));
 
-        if (!designation.getName().equals(request.getName())
+        if (!designation.getName().equalsIgnoreCase(request.getName())
                 && designationRepository.existsByName(request.getName())) {
 
             throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, "Designation name already exists");
+                    HttpStatus.CONFLICT,
+                    "Designation name already exists"
+            );
         }
 
         designation.setName(request.getName());
@@ -88,23 +116,26 @@ public class DesignationServiceImpl implements DesignationService {
         designation.setHomeView(request.getHomeView());
         designation.setLogsTime(request.getLogsTime());
 
-        Designation updatedDesignation = designationRepository.save(designation);
+        Designation updatedDesignation =
+                designationRepository.save(designation);
 
         return convertToResponse(updatedDesignation);
     }
 
     @Override
-    @Transactional
     public void deleteDesignation(String code) {
 
         Designation designation = designationRepository.findById(code)
                 .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Designation not found"));
+                        HttpStatus.NOT_FOUND,
+                        "Designation not found"
+                ));
 
         designationRepository.delete(designation);
     }
 
-    private DesignationResponse convertToResponse(Designation designation) {
+    private DesignationResponse convertToResponse(
+            Designation designation) {
 
         return new DesignationResponse(
                 designation.getCode(),

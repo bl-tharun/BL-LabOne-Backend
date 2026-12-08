@@ -6,26 +6,27 @@ import com.bridgelabz.labone.dto.request.DesignationRequest;
 import com.bridgelabz.labone.dto.response.DesignationResponse;
 import com.bridgelabz.labone.service.DesignationService;
 
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
-
 @RestController
 @RequestMapping(AppConstants.DESIGNATION_API)
+@RequiredArgsConstructor
 public class DesignationController {
 
     private final DesignationService designationService;
 
-    public DesignationController(DesignationService designationService) {
-        this.designationService = designationService;
-    }
-
-    // Create Designation
     @PostMapping
     public ResponseEntity<DesignationResponse> createDesignation(
-            @RequestBody DesignationRequest request) {
+            @Valid @RequestBody DesignationRequest request) {
 
         DesignationResponse response =
                 designationService.createDesignation(request);
@@ -33,40 +34,47 @@ public class DesignationController {
         return new ResponseEntity<>(response, HttpStatus.CREATED);
     }
 
-    // Get Designation By Code
     @GetMapping("/{code}")
     public ResponseEntity<DesignationResponse> getDesignationByCode(
             @PathVariable String code) {
 
-        DesignationResponse response =
-                designationService.getDesignationByCode(code);
-
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(
+                designationService.getDesignationByCode(code));
     }
 
-    // Get All Designations
     @GetMapping
-    public ResponseEntity<List<DesignationResponse>> getAllDesignations() {
+    public ResponseEntity<Page<DesignationResponse>> getAllDesignations(
+            @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(defaultValue = "code,asc") String[] sort) {
 
-        List<DesignationResponse> response =
-                designationService.getAllDesignations();
+        String sortField = sort[0];
+        Sort.Direction direction = Sort.Direction.ASC;
 
-        return ResponseEntity.ok(response);
+        if (sort.length > 1) {
+            direction = Sort.Direction.fromString(sort[1]);
+        }
+
+        Pageable pageable = PageRequest.of(
+                page,
+                size,
+                Sort.by(direction, sortField)
+        );
+
+        return ResponseEntity.ok(
+                designationService.getAllDesignations(q, pageable));
     }
 
-    // Update Designation
     @PutMapping("/{code}")
     public ResponseEntity<DesignationResponse> updateDesignation(
             @PathVariable String code,
-            @RequestBody DesignationRequest request) {
+            @Valid @RequestBody DesignationRequest request) {
 
-        DesignationResponse response =
-                designationService.updateDesignation(code, request);
-
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(
+                designationService.updateDesignation(code, request));
     }
 
-    // Delete Designation
     @DeleteMapping("/{code}")
     public ResponseEntity<Void> deleteDesignation(
             @PathVariable String code) {

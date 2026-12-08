@@ -13,10 +13,19 @@ public interface CoeLabService {
 
     CoeLabResponse getCoeLabById(String id);
 
-    /** One page of coelabs; q (optional) matches code or name, case-insensitively. */
-    Page<CoeLabResponse> getAllCoeLabs(String q, Pageable pageable);
+    /**
+     * Returns one page of CoE Labs.
+     * Optional q matches code or name, case-insensitively.
+     */
+    Page<CoeLabResponse> getAllCoeLabs(
+            String q,
+            Pageable pageable
+    );
 
-    CoeLabResponse updateCoeLab(String id, CoeLabRequest request);
+    CoeLabResponse updateCoeLab(
+            String id,
+            CoeLabRequest request
+    );
 
     void deleteCoeLab(String id);
 }

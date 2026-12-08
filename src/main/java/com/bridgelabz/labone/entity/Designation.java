@@ -3,8 +3,15 @@ package com.bridgelabz.labone.entity;
 
 import jakarta.persistence.*;
 
+import lombok.Getter;
+import lombok.Setter;
+import lombok.NoArgsConstructor;
+
 @Entity
 @Table(name = "designation")
+@Getter
+@Setter
+@NoArgsConstructor
 public class Designation {
 
     @Id
@@ -14,7 +21,7 @@ public class Designation {
     @Column(name = "name", length = 120, nullable = false, unique = true)
     private String name;
 
-    // the column is nrank because RANK is a reserved word in MySQL 8
+    // nrank is used because RANK is a reserved word in MySQL.
     @Column(name = "nrank", nullable = false)
     private Short rank;
 
@@ -24,55 +31,12 @@ public class Designation {
     @Column(name = "logs_time", nullable = false)
     private Boolean logsTime;
 
-    public Designation() {
-    }
-
     public Designation(String code, String name, Short rank,
                        String homeView, Boolean logsTime) {
         this.code = code;
         this.name = name;
         this.rank = rank;
         this.homeView = homeView;
-        this.logsTime = logsTime;
-    }
-
-    public String getCode() {
-        return code;
-    }
-
-    public void setCode(String code) {
-        this.code = code;
-    }
-
-    public String getName() {
-        return name;
-    }
-
-    public void setName(String name) {
-        this.name = name;
-    }
-
-    public Short getRank() {
-        return rank;
-    }
-
-    public void setRank(Short rank) {
-        this.rank = rank;
-    }
-
-    public String getHomeView() {
-        return homeView;
-    }
-
-    public void setHomeView(String homeView) {
-        this.homeView = homeView;
-    }
-
-    public Boolean getLogsTime() {
-        return logsTime;
-    }
-
-    public void setLogsTime(Boolean logsTime) {
         this.logsTime = logsTime;
     }
 }

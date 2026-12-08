@@ -4,7 +4,8 @@ package com.bridgelabz.labone.service;
 import com.bridgelabz.labone.dto.request.DesignationRequest;
 import com.bridgelabz.labone.dto.response.DesignationResponse;
 
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 public interface DesignationService {
 
@@ -12,9 +13,15 @@ public interface DesignationService {
 
     DesignationResponse getDesignationByCode(String code);
 
-    List<DesignationResponse> getAllDesignations();
+    Page<DesignationResponse> getAllDesignations(
+            String q,
+            Pageable pageable
+    );
 
-    DesignationResponse updateDesignation(String code, DesignationRequest request);
+    DesignationResponse updateDesignation(
+            String code,
+            DesignationRequest request
+    );
 
     void deleteDesignation(String code);
 }

@@ -2,16 +2,25 @@
 package com.bridgelabz.labone.entity;
 
 import jakarta.persistence.*;
-import java.time.LocalDateTime;
+
+import lombok.Getter;
+import lombok.Setter;
+import lombok.NoArgsConstructor;
+
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
+import java.time.LocalDateTime;
+
 @Entity
 @Table(name = "coe_lab")
+@Getter
+@Setter
+@NoArgsConstructor
 public class CoeLab {
 
     @Id
-    @JdbcTypeCode(SqlTypes.CHAR) // CHAR(36) column; Hibernate would expect VARCHAR
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "id", length = 36, nullable = false)
     private String id;
 
@@ -38,86 +47,21 @@ public class CoeLab {
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
-    public CoeLab() {
-    }
-
     public CoeLab(String id, String code, String name,
                   String university, Location location,
                   AppUser headUser) {
+
         this.id = id;
         this.code = code;
         this.name = name;
         this.university = university;
         this.location = location;
         this.headUser = headUser;
-    }
-
-    public String getId() {
-        return id;
-    }
-
-    public void setId(String id) {
-        this.id = id;
-    }
-
-    public String getCode() {
-        return code;
-    }
-
-    public void setCode(String code) {
-        this.code = code;
-    }
-
-    public String getName() {
-        return name;
-    }
-
-    public void setName(String name) {
-        this.name = name;
-    }
-
-    public String getUniversity() {
-        return university;
-    }
-
-    public void setUniversity(String university) {
-        this.university = university;
-    }
-
-    public Location getLocation() {
-        return location;
-    }
-
-    public void setLocation(Location location) {
-        this.location = location;
-    }
-
-    public AppUser getHeadUser() {
-        return headUser;
-    }
-
-    public void setHeadUser(AppUser headUser) {
-        this.headUser = headUser;
-    }
-
-    public LocalDateTime getCreatedAt() {
-        return createdAt;
-    }
-
-    public void setCreatedAt(LocalDateTime createdAt) {
-        this.createdAt = createdAt;
-    }
-
-    public LocalDateTime getUpdatedAt() {
-        return updatedAt;
-    }
-
-    public void setUpdatedAt(LocalDateTime updatedAt) {
-        this.updatedAt = updatedAt;
     }
 
     @PrePersist
     protected void onCreate() {
+
         LocalDateTime now = LocalDateTime.now();
 
         if (createdAt == null) {

@@ -6,28 +6,29 @@ import com.bridgelabz.labone.dto.request.CoeLabRequest;
 import com.bridgelabz.labone.dto.response.CoeLabResponse;
 import com.bridgelabz.labone.service.CoeLabService;
 
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping(AppConstants.COE_LAB_API)
+@RequiredArgsConstructor
 public class CoeLabController {
 
     private final CoeLabService coeLabService;
 
-    public CoeLabController(CoeLabService coeLabService) {
-        this.coeLabService = coeLabService;
-    }
-
-    // Create CoeLab
+    // Create CoE Lab
     @PostMapping
     public ResponseEntity<CoeLabResponse> createCoeLab(
-            @RequestBody CoeLabRequest request) {
+            @Valid @RequestBody CoeLabRequest request) {
 
         CoeLabResponse response =
                 coeLabService.createCoeLab(request);
@@ -35,18 +36,16 @@ public class CoeLabController {
         return new ResponseEntity<>(response, HttpStatus.CREATED);
     }
 
-    // Get CoeLab By ID
+    // Get CoE Lab By ID
     @GetMapping("/{id}")
     public ResponseEntity<CoeLabResponse> getCoeLabById(
             @PathVariable String id) {
 
-        CoeLabResponse response =
-                coeLabService.getCoeLabById(id);
-
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(
+                coeLabService.getCoeLabById(id));
     }
 
-    // Get All CoeLabs with Search and Pagination
+    // Get All CoE Labs with Search and Pagination
     @GetMapping
     public ResponseEntity<Page<CoeLabResponse>> getAllCoeLabs(
             @RequestParam(required = false) String q,
@@ -54,32 +53,34 @@ public class CoeLabController {
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(defaultValue = "id,asc") String[] sort) {
 
-        Sort sorting = Sort.by(
-                Sort.Direction.fromString(sort[1]),
-                sort[0]
+        String sortField = sort[0];
+        Sort.Direction direction = Sort.Direction.ASC;
+
+        if (sort.length > 1) {
+            direction = Sort.Direction.fromString(sort[1]);
+        }
+
+        Pageable pageable = PageRequest.of(
+                page,
+                size,
+                Sort.by(direction, sortField)
         );
 
-        Pageable pageable = PageRequest.of(page, size, sorting);
-
-        Page<CoeLabResponse> response =
-                coeLabService.getAllCoeLabs(q, pageable);
-
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(
+                coeLabService.getAllCoeLabs(q, pageable));
     }
 
-    // Update CoeLab
+    // Update CoE Lab
     @PutMapping("/{id}")
     public ResponseEntity<CoeLabResponse> updateCoeLab(
             @PathVariable String id,
-            @RequestBody CoeLabRequest request) {
+            @Valid @RequestBody CoeLabRequest request) {
 
-        CoeLabResponse response =
-                coeLabService.updateCoeLab(id, request);
-
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(
+                coeLabService.updateCoeLab(id, request));
     }
 
-    // Delete CoeLab
+    // Delete CoE Lab
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteCoeLab(
             @PathVariable String id) {

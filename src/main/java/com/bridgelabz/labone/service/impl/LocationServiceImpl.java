@@ -15,14 +15,21 @@ import org.springframework.http.HttpStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import java.util.UUID;
+import com.bridgelabz.labone.repository.AppUserRepository;
+import com.bridgelabz.labone.repository.CoeLabRepository;
 
 @Service
 public class LocationServiceImpl implements LocationService {
 
     private final LocationRepository locationRepository;
 
-    public LocationServiceImpl(LocationRepository locationRepository) {
+    private final AppUserRepository appUserRepository;
+    private final CoeLabRepository coeLabRepository;
+
+    public LocationServiceImpl(LocationRepository locationRepository, AppUserRepository appUserRepository, CoeLabRepository coeLabRepository) {
         this.locationRepository = locationRepository;
+        this.appUserRepository = appUserRepository;
+        this.coeLabRepository = coeLabRepository;
     }
 
     @Override
@@ -107,7 +114,25 @@ public class LocationServiceImpl implements LocationService {
 
         Location location = locationRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Location not found"));
+                        HttpStatus.NOT_FOUND,
+                        "Location not found with ID: " + id
+                ));
+
+        // Check whether any employee is using this location
+        if (appUserRepository.existsByLocationId(id)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Cannot delete location because employees are assigned to it"
+            );
+        }
+
+        // Check whether any CoE Lab is using this location
+        if (coeLabRepository.existsByLocation_Id(id)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Cannot delete location because CoE Labs are assigned to it"
+            );
+        }
 
         locationRepository.delete(location);
     }

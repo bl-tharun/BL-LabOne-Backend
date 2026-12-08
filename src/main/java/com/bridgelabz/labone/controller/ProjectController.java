@@ -1,4 +1,3 @@
-
 package com.bridgelabz.labone.controller;
 
 import com.bridgelabz.labone.constant.AppConstants;
@@ -7,6 +6,7 @@ import com.bridgelabz.labone.dto.response.ProjectResponse;
 import com.bridgelabz.labone.service.ProjectService;
 
 import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -16,13 +16,10 @@ import java.util.List;
 
 @RestController
 @RequestMapping(AppConstants.PROJECT_API)
+@RequiredArgsConstructor
 public class ProjectController {
 
     private final ProjectService projectService;
-
-    public ProjectController(ProjectService projectService) {
-        this.projectService = projectService;
-    }
 
     // Create Project
     @PostMapping
