@@ -18,18 +18,6 @@ spring:
   mvc:
     problemdetails:
       enabled: true        # RFC 9457 bodies for framework errors
-  security:
-    oauth2:
-      client:
-        registration:
-          google:
-            # Google OIDC only; Render sets GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in staging/prod.
-            client-id: ${GOOGLE_CLIENT_ID}
-            client-secret: ${GOOGLE_CLIENT_SECRET}
-            scope:
-              - openid
-              - profile
-              - email
   data:
     web:
       pageable:
@@ -38,21 +26,19 @@ spring:
 
 server:
   port: ${PORT:8080}       # Render sets PORT
-  forward-headers-strategy: framework
-  servlet:
-    session:
-      cookie:
-        http-only: true
-        # Render frontend and backend sit on separate onrender.com hosts (Public Suffix List),
-        # so staging/prod default to SameSite=None; Secure=true over HTTPS.
-        same-site: ${SESSION_COOKIE_SAME_SITE:none}
-        secure: ${SESSION_COOKIE_SECURE:true}
 
 app:
   security:
-    # Restrict Google Workspace sign-in to the company domain (AUTH-01).
-    hosted-domain: ${GOOGLE_HOSTED_DOMAIN:bridgelabz.com}
-    frontend-url: ${FRONTEND_URL}
+    google:
+      # Google OAuth 2.0 Web Client ID; staging and prod get this from Render environment variables.
+      client-id: ${GOOGLE_CLIENT_ID}
+      # Restrict Google Workspace sign-in to the company domain (AUTH-01).
+      hosted-domain: ${GOOGLE_HOSTED_DOMAIN:bridgelabz.com}
+      jwk-set-uri: https://www.googleapis.com/oauth2/v3/certs
+    jwt:
+      # Minimum 32-byte HS256 secret; staging and prod get this from Render environment variables.
+      secret: ${JWT_SECRET}
+      expiration: 8h       # 8-hour app JWT (AUTH-02, D-11)
   cors:
     # Comma-separated frontend origins; staging and prod get this from Render environment variables.
     allowed-origins: ${CORS_ALLOWED_ORIGINS}
