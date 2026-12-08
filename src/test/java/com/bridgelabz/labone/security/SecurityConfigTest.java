@@ -22,6 +22,7 @@ import com.bridgelabz.labone.dto.response.AppUserResponse;
 import com.bridgelabz.labone.dto.response.DesignationResponse;
 import com.bridgelabz.labone.entity.AppUser;
 import com.bridgelabz.labone.exception.GlobalExceptionHandler;
+import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.CoeLabRepository;
 import com.bridgelabz.labone.repository.DesignationRepository;
@@ -35,6 +36,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,13 +53,14 @@ import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfig
 import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtException;
+import org.springframework.security.oauth2.jwt.MappedJwtClaimSetConverter;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -65,7 +68,6 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.WebApplicationContext;
-import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -195,6 +197,22 @@ class SecurityConfigTest {
     }
 
     @Test
+    void googleTokenValidatorAcceptsBothGoogleIssuersAndRejectsUnexpectedIssuer() {
+        OAuth2TokenValidator<Jwt> validator = AuthService.googleTokenValidator("local-google-client-id");
+        MappedJwtClaimSetConverter claimConverter = MappedJwtClaimSetConverter.withDefaults(Map.of());
+
+        Jwt httpsIssuerJwt = convertedGoogleJwt(claimConverter, "https://accounts.google.com", "local-google-client-id");
+        Jwt bareIssuerJwt = convertedGoogleJwt(claimConverter, "accounts.google.com", "local-google-client-id");
+        Jwt unexpectedIssuerJwt = convertedGoogleJwt(claimConverter, "https://other.example.com", "local-google-client-id");
+        Jwt wrongAudienceJwt = convertedGoogleJwt(claimConverter, "https://accounts.google.com", "other-client-id");
+
+        assertThat(validator.validate(httpsIssuerJwt).hasErrors()).isFalse();
+        assertThat(validator.validate(bareIssuerJwt).hasErrors()).isFalse();
+        assertThat(validator.validate(unexpectedIssuerJwt).hasErrors()).isTrue();
+        assertThat(validator.validate(wrongAudienceJwt).hasErrors()).isTrue();
+    }
+
+    @Test
     void googleLoginRejectsInvalidTokenUnverifiedHostedDomainUnprovisionedAndSubjectMismatchGenerically()
             throws Exception {
         when(MOCK_GOOGLE_DECODER.decode("bad-token")).thenThrow(new JwtException("invalid signature"));
@@ -288,7 +306,7 @@ class SecurityConfigTest {
         // Missing designation during per-request lookup must return generic 401 problem+json, not 500.
         activeEngineer.setDesignationCode("REMOVED_CODE");
         when(designationService.getDesignationByCode("REMOVED_CODE"))
-                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Designation not found"));
+                .thenThrow(new ResourceNotFoundException("Designation", "REMOVED_CODE"));
         mockMvc.perform(get(AppConstants.ME_API).header("Authorization", "Bearer " + bearerToken))
                 .andExpect(status().isUnauthorized())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
@@ -386,6 +404,20 @@ class SecurityConfigTest {
                         "hd", hostedDomain
                 )
         );
+    }
+
+    private static Jwt convertedGoogleJwt(MappedJwtClaimSetConverter converter, String issuer, String clientId) {
+        Map<String, Object> rawClaims = Map.of(
+                "iss", issuer,
+                "aud", List.of(clientId),
+                "sub", "google-sub-001",
+                "iat", FIXED_NOW.getEpochSecond(),
+                "exp", FIXED_NOW.plusSeconds(3600).getEpochSecond()
+        );
+        return Jwt.withTokenValue("mock-google-id-token")
+                .header("alg", "RS256")
+                .claims(claims -> claims.putAll(converter.convert(rawClaims)))
+                .build();
     }
 
     @TestConfiguration

@@ -41,7 +41,6 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class AppUserServiceImpl implements AppUserService {
@@ -296,7 +295,7 @@ public class AppUserServiceImpl implements AppUserService {
         DesignationResponse designation;
         try {
             designation = designationService.getDesignationByCode(user.getDesignationCode());
-        } catch (ResponseStatusException ex) {
+        } catch (RuntimeException ex) {
             log.error("Auth rejected: designation lookup failed for user id={} designationCode={}",
                     user.getId(), user.getDesignationCode(), ex);
             throw new BadCredentialsException(GENERIC_ACCESS_DENIED);
