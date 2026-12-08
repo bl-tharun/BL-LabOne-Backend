@@ -1,20 +1,20 @@
-
 package com.bridgelabz.labone.controller;
 
 import com.bridgelabz.labone.constant.AppConstants;
 import com.bridgelabz.labone.dto.request.AppUserRequest;
+import com.bridgelabz.labone.dto.request.UserSkillRequest;
+import com.bridgelabz.labone.dto.request.UserStatusRequest;
 import com.bridgelabz.labone.dto.response.AppUserResponse;
 import com.bridgelabz.labone.service.AppUserService;
 
 import jakarta.validation.Valid;
 
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 @RestController
 @RequestMapping(AppConstants.APP_USER_API)
@@ -26,68 +26,48 @@ public class AppUserController {
         this.appUserService = appUserService;
     }
 
-    // Create App User
     @PostMapping
-    public ResponseEntity<AppUserResponse> createAppUser(
-            @Valid @RequestBody AppUserRequest request) {
-
-        AppUserResponse response =
-                appUserService.createAppUser(request);
-
-        return new ResponseEntity<>(response, HttpStatus.CREATED);
+    @ResponseStatus(HttpStatus.CREATED)
+    public AppUserResponse createAppUser(@Valid @RequestBody AppUserRequest request) {
+        return appUserService.createAppUser(request);
     }
 
-    // Get All App Users with Search and Pagination
     @GetMapping
-    public ResponseEntity<Page<AppUserResponse>> getAllAppUsers(
+    public PagedModel<AppUserResponse> getAllAppUsers(
             @RequestParam(required = false) String q,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size,
-            @RequestParam(defaultValue = "id,asc") String[] sort) {
-
-        Sort sorting = Sort.by(
-                Sort.Direction.fromString(sort[1]),
-                sort[0]
-        );
-
-        Pageable pageable = PageRequest.of(page, size, sorting);
-
-        Page<AppUserResponse> response =
-                appUserService.getAllAppUsers(q, pageable);
-
-        return ResponseEntity.ok(response);
+            @RequestParam(required = false) String locationId,
+            @RequestParam(required = false) String coeLabId,
+            @RequestParam(required = false) String designationCode,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String skill,
+            Pageable pageable) {
+        return new PagedModel<>(appUserService.getAllAppUsers(q, locationId, coeLabId, designationCode, status, skill, pageable));
     }
 
-    // Get App User By ID
     @GetMapping("/{id}")
-    public ResponseEntity<AppUserResponse> getAppUserById(
-            @PathVariable String id) {
-
-        AppUserResponse response =
-                appUserService.getAppUserById(id);
-
-        return ResponseEntity.ok(response);
+    public AppUserResponse getAppUserById(@PathVariable String id) {
+        return appUserService.getAppUserById(id);
     }
 
-    // Update App User
     @PutMapping("/{id}")
-    public ResponseEntity<AppUserResponse> updateAppUser(
-            @PathVariable String id,
-            @Valid @RequestBody AppUserRequest request) {
-
-        AppUserResponse response =
-                appUserService.updateAppUser(id, request);
-
-        return ResponseEntity.ok(response);
+    public AppUserResponse updateAppUser(@PathVariable String id, @Valid @RequestBody AppUserRequest request) {
+        return appUserService.updateAppUser(id, request);
     }
 
-    // Delete App User
+    @PatchMapping("/{id}/status")
+    public AppUserResponse updateStatus(@PathVariable String id, @Valid @RequestBody UserStatusRequest request) {
+        return appUserService.updateStatus(id, request.getStatus());
+    }
+
+    @PutMapping("/{id}/skills")
+    public AppUserResponse updateSkills(@PathVariable String id,
+                                        @Valid @RequestBody List<@Valid UserSkillRequest> skills) {
+        return appUserService.updateSkills(id, skills);
+    }
+
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteAppUser(
-            @PathVariable String id) {
-
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteAppUser(@PathVariable String id) {
         appUserService.deleteAppUser(id);
-
-        return ResponseEntity.noContent().build();
     }
 }
