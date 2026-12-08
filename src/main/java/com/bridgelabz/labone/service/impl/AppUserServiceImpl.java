@@ -159,7 +159,10 @@ public class AppUserServiceImpl implements AppUserService {
             throw new BadCredentialsException(GENERIC_ACCESS_DENIED);
         }
 
-        user.setGoogleSubject(googleSubject);
+        if (user.getGoogleSubject() == null) {
+            // TODO(BLO-20): emit an audit_log entry when google_subject is first bound (NFR-06).
+            user.setGoogleSubject(googleSubject);
+        }
         user.setLastLoginAt(Instant.now(clock));
         AppUser savedUser = appUserRepository.save(user);
         return toMeResponse(savedUser);
@@ -181,7 +184,14 @@ public class AppUserServiceImpl implements AppUserService {
     }
 
     private MeResponse toMeResponse(AppUser user) {
-        DesignationResponse designation = designationService.getDesignationByCode(user.getDesignationCode());
+        DesignationResponse designation;
+        try {
+            designation = designationService.getDesignationByCode(user.getDesignationCode());
+        } catch (ResponseStatusException ex) {
+            log.error("Auth rejected: designation lookup failed for user id={} designationCode={}",
+                    user.getId(), user.getDesignationCode(), ex);
+            throw new BadCredentialsException(GENERIC_ACCESS_DENIED);
+        }
         MeResponse.ScopeSummary scope = resolveScope(designation.getCode(), user.getLocationId(), user.getCoeLabId());
         return new MeResponse(
                 user.getId(),
