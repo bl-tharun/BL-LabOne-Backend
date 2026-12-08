@@ -1,22 +1,20 @@
 package com.bridgelabz.labone.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.bridgelabz.labone.config.ClockConfig;
 import com.bridgelabz.labone.constant.AppConstants;
 import com.bridgelabz.labone.controller.AuthController;
 import com.bridgelabz.labone.dto.request.AppUserRequest;
@@ -28,11 +26,11 @@ import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.service.AppUserService;
 import com.bridgelabz.labone.service.DesignationService;
 import com.bridgelabz.labone.service.impl.AppUserServiceImpl;
-import jakarta.servlet.http.Cookie;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.List;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,22 +41,19 @@ import org.springframework.boot.http.converter.autoconfigure.HttpMessageConverte
 import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
 import org.springframework.boot.security.autoconfigure.SecurityAutoConfiguration;
 import org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration;
-import org.springframework.boot.security.oauth2.client.autoconfigure.OAuth2ClientAutoConfiguration;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration;
 import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
-import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
-import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
-import org.springframework.security.oauth2.core.oidc.OidcIdToken;
-import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -66,12 +61,14 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @SpringJUnitWebConfig(
         classes = {
+                ClockConfig.class,
                 AuthController.class,
-                GoogleOidcUserService.class,
                 AppUserServiceImpl.class,
                 GlobalExceptionHandler.class,
                 SecurityConfig.class,
@@ -86,12 +83,11 @@ import tools.jackson.databind.ObjectMapper;
         HttpMessageConvertersAutoConfiguration.class,
         JacksonAutoConfiguration.class,
         SecurityAutoConfiguration.class,
-        ServletWebSecurityAutoConfiguration.class,
-        OAuth2ClientAutoConfiguration.class
+        ServletWebSecurityAutoConfiguration.class
 })
 class SecurityConfigTest {
 
-    private static final Instant FIXED_NOW = Instant.parse("2026-12-08T06:00:00Z");
+    private static final Instant FIXED_NOW = Instant.now().truncatedTo(ChronoUnit.SECONDS);
 
     @Autowired
     private WebApplicationContext context;
@@ -106,19 +102,20 @@ class SecurityConfigTest {
     private AppUserService appUserService;
 
     @Autowired
-    private GoogleOidcUserService googleOidcUserService;
-
-    @Autowired
-    private ClientRegistrationRepository clientRegistrationRepository;
+    private JwtDecoder appJwtDecoder;
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    private static final JwtDecoder MOCK_GOOGLE_DECODER = mock(JwtDecoder.class);
 
     private MockMvc mockMvc;
     private AppUser activeEngineer;
 
     @BeforeEach
     void setUp() {
+        reset(appUserRepository, designationService, MOCK_GOOGLE_DECODER);
+
         this.mockMvc = MockMvcBuilders.webAppContextSetup(this.context)
                 .apply(springSecurity())
                 .build();
@@ -152,57 +149,91 @@ class SecurityConfigTest {
     }
 
     @Test
-    void unauthenticatedMeReturnsRfc9457ProblemJson() throws Exception {
-        mockMvc.perform(get(AppConstants.ME_API))
+    void unauthenticatedRequestsReturnRfc9457ProblemJsonAndStayStateless() throws Exception {
+        MvcResult result = mockMvc.perform(get(AppConstants.ME_API))
                 .andExpect(status().isUnauthorized())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.type").value("about:blank"))
                 .andExpect(jsonPath("$.title").value("Unauthorized"))
                 .andExpect(jsonPath("$.status").value(401))
                 .andExpect(jsonPath("$.detail").value("Authentication required"))
-                .andExpect(jsonPath("$.instance").value(AppConstants.ME_API));
+                .andExpect(jsonPath("$.instance").value(AppConstants.ME_API))
+                .andReturn();
+
+        assertThat(result.getResponse().getCookies()).isEmpty();
     }
 
     @Test
-    void googleAuthorizationRedirectsWithHostedDomainHintAndGitHubIsAbsent() throws Exception {
-        assertThat(clientRegistrationRepository.findByRegistrationId("google")).isNotNull();
-        assertThat(clientRegistrationRepository.findByRegistrationId("github")).isNull();
+    void googleLoginIssuesEightHourJwtWithOnlyMinimalClaims() throws Exception {
+        when(MOCK_GOOGLE_DECODER.decode("valid-google-token"))
+                .thenReturn(googleJwt("google-sub-001", "Sample.Engineer@BridgeLabz.com", true, "bridgelabz.com"));
 
-        mockMvc.perform(get("/oauth2/authorization/google"))
-                .andExpect(status().is3xxRedirection())
-                .andExpect(header().string("Location", containsString("https://accounts.google.com/o/oauth2/v2/auth")))
-                .andExpect(header().string("Location", containsString("hd=bridgelabz.com")));
-    }
+        MvcResult result = mockMvc.perform(post(AppConstants.AUTH_API + "/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"idToken\":\"valid-google-token\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.expiresAt").value(FIXED_NOW.plus(Duration.ofHours(8)).toString()))
+                .andReturn();
 
-    @Test
-    void googleOidcUserServiceUsesGenericErrorsLowercasesEmailAndUsesClock() {
-        OidcUser validOidc = oidcUser("google-sub-001", "Sample.Engineer@BridgeLabz.com", true, "bridgelabz.com");
-        GoogleOidcUserService.AppOidcUser principal = googleOidcUserService.authenticateOidcUser(validOidc);
-
-        assertThat(principal.userId()).isEqualTo("user-uuid-001");
-        assertThat(principal.profile().email()).isEqualTo("sample.engineer@bridgelabz.com");
+        assertThat(result.getResponse().getCookies()).isEmpty();
+        assertThat(activeEngineer.getGoogleSubject()).isEqualTo("google-sub-001");
         assertThat(activeEngineer.getLastLoginAt()).isEqualTo(FIXED_NOW);
 
+        String appToken = objectMapper.readTree(result.getResponse().getContentAsString())
+                .get("token").asString();
+        Jwt decodedAppJwt = appJwtDecoder.decode(appToken);
+        assertThat(decodedAppJwt.getSubject()).isEqualTo("user-uuid-001");
+        assertThat(decodedAppJwt.getIssuedAt()).isEqualTo(FIXED_NOW);
+        assertThat(decodedAppJwt.getExpiresAt()).isEqualTo(FIXED_NOW.plus(Duration.ofHours(8)));
+        assertThat(decodedAppJwt.getClaims().keySet()).containsExactlyInAnyOrder("sub", "iat", "exp");
+        assertThat(decodedAppJwt.getClaims()).doesNotContainKeys("email", "name", "des");
+    }
+
+    @Test
+    void googleLoginRejectsInvalidTokenUnverifiedHostedDomainUnprovisionedAndSubjectMismatchGenerically()
+            throws Exception {
+        when(MOCK_GOOGLE_DECODER.decode("bad-token")).thenThrow(new JwtException("invalid signature"));
+        mockMvc.perform(post(AppConstants.AUTH_API + "/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"idToken\":\"bad-token\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.detail").value("You don't have access to LabOne"));
+
+        when(MOCK_GOOGLE_DECODER.decode("unverified"))
+                .thenReturn(googleJwt("google-sub-002", "sample.engineer@bridgelabz.com", false, "bridgelabz.com"));
+        mockMvc.perform(post(AppConstants.AUTH_API + "/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"idToken\":\"unverified\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.detail").value("You don't have access to LabOne"));
+
+        when(MOCK_GOOGLE_DECODER.decode("wrong-domain"))
+                .thenReturn(googleJwt("google-sub-003", "personal.user@example.com", true, "example.com"));
+        mockMvc.perform(post(AppConstants.AUTH_API + "/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"idToken\":\"wrong-domain\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.detail").value("You don't have access to LabOne"));
+
         when(appUserRepository.findByEmail("unknown@bridgelabz.com")).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> googleOidcUserService.authenticateOidcUser(
-                oidcUser("google-sub-002", "unknown@bridgelabz.com", true, "bridgelabz.com")))
-                .isInstanceOf(OAuth2AuthenticationException.class)
-                .hasMessage("You don't have access to LabOne");
+        when(MOCK_GOOGLE_DECODER.decode("unknown-user"))
+                .thenReturn(googleJwt("google-sub-004", "unknown@bridgelabz.com", true, "bridgelabz.com"));
+        mockMvc.perform(post(AppConstants.AUTH_API + "/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"idToken\":\"unknown-user\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.detail").value("You don't have access to LabOne"));
 
-        assertThatThrownBy(() -> googleOidcUserService.authenticateOidcUser(
-                oidcUser("google-sub-003", "personal.user@example.com", true, "example.com")))
-                .isInstanceOf(OAuth2AuthenticationException.class)
-                .hasMessage("You don't have access to LabOne");
-
-        assertThatThrownBy(() -> googleOidcUserService.authenticateOidcUser(
-                oidcUser("google-sub-004", "sample.engineer@bridgelabz.com", false, "bridgelabz.com")))
-                .isInstanceOf(OAuth2AuthenticationException.class)
-                .hasMessage("You don't have access to LabOne");
-
-        activeEngineer.setStatus("INACTIVE");
-        assertThatThrownBy(() -> googleOidcUserService.authenticateOidcUser(validOidc))
-                .isInstanceOf(OAuth2AuthenticationException.class)
-                .hasMessage("You don't have access to LabOne");
+        activeEngineer.setGoogleSubject("google-sub-existing");
+        when(MOCK_GOOGLE_DECODER.decode("different-sub"))
+                .thenReturn(googleJwt("google-sub-other", "sample.engineer@bridgelabz.com", true, "bridgelabz.com"));
+        mockMvc.perform(post(AppConstants.AUTH_API + "/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"idToken\":\"different-sub\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.detail").value("You don't have access to LabOne"));
     }
 
     @Test
@@ -219,13 +250,10 @@ class SecurityConfigTest {
     }
 
     @Test
-    void scopeMatchesSection2AndRefreshesPerRequestOnPromotionAndDeactivation() throws Exception {
-        GoogleOidcUserService.AppOidcUser principal = googleOidcUserService.authenticateOidcUser(
-                oidcUser("google-sub-001", "sample.engineer@bridgelabz.com", true, "bridgelabz.com"));
-        OAuth2AuthenticationToken authToken =
-                new OAuth2AuthenticationToken(principal, principal.getAuthorities(), "google");
+    void meRefreshesSection2ScopePerRequestAndRejectsDeactivatedOrMissingDesignationWith401() throws Exception {
+        String bearerToken = signInSampleEngineer();
 
-        mockMvc.perform(get(AppConstants.ME_API).with(authentication(authToken)))
+        mockMvc.perform(get(AppConstants.ME_API).header("Authorization", "Bearer " + bearerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.scope.level").value("OWN"))
                 .andExpect(jsonPath("$.googleSubject").doesNotExist())
@@ -233,29 +261,40 @@ class SecurityConfigTest {
 
         // Promote user mid-session: per-request resolution reflects new §2 scope immediately.
         activeEngineer.setDesignationCode("MODULE_LEAD");
-        mockMvc.perform(get(AppConstants.ME_API).with(authentication(authToken)))
+        mockMvc.perform(get(AppConstants.ME_API).header("Authorization", "Bearer " + bearerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.designation.code").value("MODULE_LEAD"))
                 .andExpect(jsonPath("$.scope.level").value("TEAM_AND_LED_PROJECTS"));
 
         activeEngineer.setDesignationCode("CTO");
-        mockMvc.perform(get(AppConstants.ME_API).with(authentication(authToken)))
+        mockMvc.perform(get(AppConstants.ME_API).header("Authorization", "Bearer " + bearerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.scope.level").value("BELOW_CTO"));
 
         activeEngineer.setDesignationCode("COO");
-        mockMvc.perform(get(AppConstants.ME_API).with(authentication(authToken)))
+        mockMvc.perform(get(AppConstants.ME_API).header("Authorization", "Bearer " + bearerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.scope.level").value("ORG_BY_LOCATION"));
 
         activeEngineer.setDesignationCode("COE_HEAD");
-        mockMvc.perform(get(AppConstants.ME_API).with(authentication(authToken)))
+        mockMvc.perform(get(AppConstants.ME_API).header("Authorization", "Bearer " + bearerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.scope.level").value("COE_LAB_AND_REPORTING_LINE"));
 
-        // Deactivate user mid-session: next call is rejected with generic 401 RFC 9457 (AUTH-05).
+        // Missing designation during per-request lookup must return generic 401 problem+json, not 500.
+        activeEngineer.setDesignationCode("REMOVED_CODE");
+        when(designationService.getDesignationByCode("REMOVED_CODE"))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Designation not found"));
+        mockMvc.perform(get(AppConstants.ME_API).header("Authorization", "Bearer " + bearerToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.detail").value("You don't have access to LabOne"));
+
+        // Deactivate user mid-session: next call is rejected immediately with generic 401 RFC 9457 (AUTH-05).
+        activeEngineer.setDesignationCode("SE");
         activeEngineer.setStatus("INACTIVE");
-        mockMvc.perform(get(AppConstants.ME_API).with(authentication(authToken)))
+        mockMvc.perform(get(AppConstants.ME_API).header("Authorization", "Bearer " + bearerToken))
                 .andExpect(status().isUnauthorized())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.status").value(401))
@@ -263,65 +302,52 @@ class SecurityConfigTest {
     }
 
     @Test
-    void forbiddenEndpointReturnsRfc9457ProblemJson() throws Exception {
-        GoogleOidcUserService.AppOidcUser principal = googleOidcUserService.authenticateOidcUser(
-                oidcUser("google-sub-001", "sample.engineer@bridgelabz.com", true, "bridgelabz.com"));
-        OAuth2AuthenticationToken authToken =
-                new OAuth2AuthenticationToken(principal, principal.getAuthorities(), "google");
+    void refreshIssuesNewEightHourJwtAndRejectsDeactivatedUserWithoutCsrf() throws Exception {
+        String initialToken = signInSampleEngineer();
 
-        mockMvc.perform(get(AppConstants.API + "/test-ceo-only").with(authentication(authToken)))
+        MvcResult refreshResult = mockMvc.perform(post(AppConstants.AUTH_API + "/refresh")
+                        .header("Authorization", "Bearer " + initialToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.expiresAt").value(FIXED_NOW.plus(Duration.ofHours(8)).toString()))
+                .andReturn();
+
+        JsonNode refreshedJson = objectMapper.readTree(refreshResult.getResponse().getContentAsString());
+        Jwt refreshedJwt = appJwtDecoder.decode(refreshedJson.get("token").asString());
+        assertThat(refreshedJwt.getSubject()).isEqualTo("user-uuid-001");
+
+        activeEngineer.setStatus("INACTIVE");
+        mockMvc.perform(post(AppConstants.AUTH_API + "/refresh")
+                        .header("Authorization", "Bearer " + initialToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.detail").value("You don't have access to LabOne"));
+    }
+
+    @Test
+    void forbiddenEndpointReturnsRfc9457ProblemJson() throws Exception {
+        String bearerToken = signInSampleEngineer();
+
+        mockMvc.perform(get(AppConstants.API + "/test-ceo-only")
+                        .header("Authorization", "Bearer " + bearerToken))
                 .andExpect(status().isForbidden())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.type").value("about:blank"))
                 .andExpect(jsonPath("$.title").value("Forbidden"))
                 .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.detail").value("Access denied"))
                 .andExpect(jsonPath("$.instance").value(AppConstants.API + "/test-ceo-only"));
     }
 
     @Test
-    void spaCsrfTokenEndpointWritesCookieAndProtectsLogout() throws Exception {
-        GoogleOidcUserService.AppOidcUser principal = googleOidcUserService.authenticateOidcUser(
-                oidcUser("google-sub-001", "sample.engineer@bridgelabz.com", true, "bridgelabz.com"));
-        OAuth2AuthenticationToken authToken =
-                new OAuth2AuthenticationToken(principal, principal.getAuthorities(), "google");
-
-        MockHttpSession session = new MockHttpSession();
-        MvcResult csrfResult = mockMvc.perform(get(AppConstants.AUTH_API + "/csrf").session(session))
-                .andExpect(status().isOk())
-                .andExpect(cookie().exists("XSRF-TOKEN"))
-                .andExpect(jsonPath("$.headerName").value("X-XSRF-TOKEN"))
-                .andExpect(jsonPath("$.token").isNotEmpty())
-                .andReturn();
-
-        Cookie xsrfCookie = csrfResult.getResponse().getCookie("XSRF-TOKEN");
-        String tokenValue = objectMapper.readTree(csrfResult.getResponse().getContentAsString())
-                .get("token").asString();
-
-        // Missing CSRF token on POST must fail with 403 problem+json.
-        mockMvc.perform(post(AppConstants.AUTH_API + "/logout")
-                        .session(session)
-                        .with(authentication(authToken)))
-                .andExpect(status().isForbidden())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
-
-        // Sending the SPA CSRF header + cookie succeeds.
-        mockMvc.perform(post(AppConstants.AUTH_API + "/logout")
-                        .session(session)
-                        .cookie(xsrfCookie)
-                        .header("X-XSRF-TOKEN", tokenValue)
-                        .with(authentication(authToken)))
-                .andExpect(status().isNoContent());
-    }
-
-    @Test
-    void corsAllowsConfiguredOriginAndPublicEndpointsAreOpen() throws Exception {
+    void corsAllowsAuthorizationWithoutCredentialsAndPublicEndpointsAreOpen() throws Exception {
         mockMvc.perform(options(AppConstants.ME_API)
                         .header("Origin", "http://localhost:5173")
                         .header("Access-Control-Request-Method", "GET")
-                        .header("Access-Control-Request-Headers", "X-XSRF-TOKEN"))
+                        .header("Access-Control-Request-Headers", "Authorization"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5173"))
-                .andExpect(header().string("Access-Control-Allow-Credentials", "true"));
+                .andExpect(header().doesNotExist("Access-Control-Allow-Credentials"));
 
         mockMvc.perform(get("/actuator/health"))
                 .andExpect(result -> {
@@ -332,11 +358,23 @@ class SecurityConfigTest {
                 });
     }
 
-    private static OidcUser oidcUser(String subject, String email, boolean verified, String hostedDomain) {
-        OidcIdToken idToken = new OidcIdToken(
+    private String signInSampleEngineer() throws Exception {
+        when(MOCK_GOOGLE_DECODER.decode("valid-google-token"))
+                .thenReturn(googleJwt("google-sub-001", "sample.engineer@bridgelabz.com", true, "bridgelabz.com"));
+        MvcResult result = mockMvc.perform(post(AppConstants.AUTH_API + "/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"idToken\":\"valid-google-token\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString()).get("token").asString();
+    }
+
+    private static Jwt googleJwt(String subject, String email, boolean verified, String hostedDomain) {
+        return new Jwt(
                 "mock-google-id-token",
                 FIXED_NOW,
                 FIXED_NOW.plusSeconds(3600),
+                Map.of("alg", "RS256"),
                 Map.of(
                         "sub", subject,
                         "email", email,
@@ -344,7 +382,6 @@ class SecurityConfigTest {
                         "hd", hostedDomain
                 )
         );
-        return new DefaultOidcUser(List.of(), idToken, "sub");
     }
 
     @TestConfiguration
@@ -364,6 +401,16 @@ class SecurityConfigTest {
         @Bean
         DesignationService designationService() {
             return mock(DesignationService.class);
+        }
+
+        @Bean
+        @Primary
+        AuthService authService(
+                AppUserService appUserService,
+                JwtEncoder appJwtEncoder,
+                AuthProperties authProperties,
+                Clock testClock) {
+            return new AuthService(appUserService, appJwtEncoder, authProperties, testClock, MOCK_GOOGLE_DECODER);
         }
     }
 
