@@ -7,6 +7,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Column;
 import jakarta.persistence.PrePersist;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -79,7 +80,8 @@ public class AppUser {
     }
 
     public void setEmail(String email) {
-        this.email = email;
+        // V1 schema uses utf8mb4_bin (case-sensitive), so normalize all stored emails to lower-case.
+        this.email = email == null ? null : email.strip().toLowerCase(Locale.ROOT);
     }
 
     public String getFullName() {
