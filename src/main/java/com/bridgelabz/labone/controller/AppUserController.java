@@ -1,3 +1,4 @@
+
 package com.bridgelabz.labone.controller;
 
 import com.bridgelabz.labone.constant.AppConstants;
@@ -7,9 +8,12 @@ import com.bridgelabz.labone.service.AppUserService;
 
 import jakarta.validation.Valid;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.web.PagedModel;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -22,31 +26,68 @@ public class AppUserController {
         this.appUserService = appUserService;
     }
 
+    // Create App User
     @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public AppUserResponse createAppUser(@Valid @RequestBody AppUserRequest request) {
-        return appUserService.createAppUser(request);
+    public ResponseEntity<AppUserResponse> createAppUser(
+            @Valid @RequestBody AppUserRequest request) {
+
+        AppUserResponse response =
+                appUserService.createAppUser(request);
+
+        return new ResponseEntity<>(response, HttpStatus.CREATED);
     }
 
-    // Paged and searchable (D-39): ?q=&page=0&size=25&sort=name,asc
+    // Get All App Users with Search and Pagination
     @GetMapping
-    public PagedModel<AppUserResponse> getAllAppUsers(@RequestParam(required = false) String q, Pageable pageable) {
-        return new PagedModel<>(appUserService.getAllAppUsers(q, pageable));
+    public ResponseEntity<Page<AppUserResponse>> getAllAppUsers(
+            @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(defaultValue = "id,asc") String[] sort) {
+
+        Sort sorting = Sort.by(
+                Sort.Direction.fromString(sort[1]),
+                sort[0]
+        );
+
+        Pageable pageable = PageRequest.of(page, size, sorting);
+
+        Page<AppUserResponse> response =
+                appUserService.getAllAppUsers(q, pageable);
+
+        return ResponseEntity.ok(response);
     }
 
+    // Get App User By ID
     @GetMapping("/{id}")
-    public AppUserResponse getAppUserById(@PathVariable String id) {
-        return appUserService.getAppUserById(id);
+    public ResponseEntity<AppUserResponse> getAppUserById(
+            @PathVariable String id) {
+
+        AppUserResponse response =
+                appUserService.getAppUserById(id);
+
+        return ResponseEntity.ok(response);
     }
 
+    // Update App User
     @PutMapping("/{id}")
-    public AppUserResponse updateAppUser(@PathVariable String id, @Valid @RequestBody AppUserRequest request) {
-        return appUserService.updateAppUser(id, request);
+    public ResponseEntity<AppUserResponse> updateAppUser(
+            @PathVariable String id,
+            @Valid @RequestBody AppUserRequest request) {
+
+        AppUserResponse response =
+                appUserService.updateAppUser(id, request);
+
+        return ResponseEntity.ok(response);
     }
 
+    // Delete App User
     @DeleteMapping("/{id}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void deleteAppUser(@PathVariable String id) {
+    public ResponseEntity<Void> deleteAppUser(
+            @PathVariable String id) {
+
         appUserService.deleteAppUser(id);
+
+        return ResponseEntity.noContent().build();
     }
 }

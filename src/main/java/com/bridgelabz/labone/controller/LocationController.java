@@ -1,3 +1,4 @@
+
 package com.bridgelabz.labone.controller;
 
 import com.bridgelabz.labone.constant.AppConstants;
@@ -5,9 +6,12 @@ import com.bridgelabz.labone.dto.request.LocationRequest;
 import com.bridgelabz.labone.dto.response.LocationResponse;
 import com.bridgelabz.labone.service.LocationService;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.web.PagedModel;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -20,31 +24,68 @@ public class LocationController {
         this.locationService = locationService;
     }
 
+    // Create Location
     @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public LocationResponse createLocation(@RequestBody LocationRequest request) {
-        return locationService.createLocation(request);
+    public ResponseEntity<LocationResponse> createLocation(
+            @RequestBody LocationRequest request) {
+
+        LocationResponse response =
+                locationService.createLocation(request);
+
+        return new ResponseEntity<>(response, HttpStatus.CREATED);
     }
 
-    // Paged and searchable (D-39): ?q=&page=0&size=25&sort=name,asc
-    @GetMapping
-    public PagedModel<LocationResponse> getAllLocations(@RequestParam(required = false) String q, Pageable pageable) {
-        return new PagedModel<>(locationService.getAllLocations(q, pageable));
-    }
-
+    // Get Location By ID
     @GetMapping("/{id}")
-    public LocationResponse getLocationById(@PathVariable String id) {
-        return locationService.getLocationById(id);
+    public ResponseEntity<LocationResponse> getLocationById(
+            @PathVariable String id) {
+
+        LocationResponse response =
+                locationService.getLocationById(id);
+
+        return ResponseEntity.ok(response);
     }
 
+    // Get All Locations with Search and Pagination
+    @GetMapping
+    public ResponseEntity<Page<LocationResponse>> getAllLocations(
+            @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(defaultValue = "id,asc") String[] sort) {
+
+        Sort sorting = Sort.by(
+                Sort.Direction.fromString(sort[1]),
+                sort[0]
+        );
+
+        Pageable pageable = PageRequest.of(page, size, sorting);
+
+        Page<LocationResponse> response =
+                locationService.getAllLocations(q, pageable);
+
+        return ResponseEntity.ok(response);
+    }
+
+    // Update Location
     @PutMapping("/{id}")
-    public LocationResponse updateLocation(@PathVariable String id, @RequestBody LocationRequest request) {
-        return locationService.updateLocation(id, request);
+    public ResponseEntity<LocationResponse> updateLocation(
+            @PathVariable String id,
+            @RequestBody LocationRequest request) {
+
+        LocationResponse response =
+                locationService.updateLocation(id, request);
+
+        return ResponseEntity.ok(response);
     }
 
+    // Delete Location
     @DeleteMapping("/{id}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void deleteLocation(@PathVariable String id) {
+    public ResponseEntity<Void> deleteLocation(
+            @PathVariable String id) {
+
         locationService.deleteLocation(id);
+
+        return ResponseEntity.noContent().build();
     }
 }
