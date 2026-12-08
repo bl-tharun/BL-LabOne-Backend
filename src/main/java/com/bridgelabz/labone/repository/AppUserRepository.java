@@ -44,8 +44,9 @@ public interface AppUserRepository extends JpaRepository<AppUser, String> {
             SELECT DISTINCT u FROM AppUser u
             JOIN UserSkill us ON us.userId = u.id
             JOIN Skill s ON s.id = us.skillId
-            WHERE s.name = :skillName
-            AND (:q IS NULL OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :q, '%')))
+            WHERE LOWER(s.name) = LOWER(:skillName)
+            AND (:q IS NULL OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :q, '%'))
+                               OR LOWER(u.email) LIKE LOWER(CONCAT('%', :q, '%')))
             AND (:locationId IS NULL OR u.locationId = :locationId)
             AND (:coeLabId IS NULL OR u.coeLabId = :coeLabId)
             AND (:designationCode IS NULL OR u.designationCode = :designationCode)

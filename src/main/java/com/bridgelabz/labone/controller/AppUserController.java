@@ -3,6 +3,7 @@ package com.bridgelabz.labone.controller;
 import com.bridgelabz.labone.constant.AppConstants;
 import com.bridgelabz.labone.dto.request.AppUserRequest;
 import com.bridgelabz.labone.dto.request.UserSkillRequest;
+import com.bridgelabz.labone.dto.request.UserStatusRequest;
 import com.bridgelabz.labone.dto.response.AppUserResponse;
 import com.bridgelabz.labone.service.AppUserService;
 
@@ -14,7 +15,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Map;
 
 @RestController
 @RequestMapping(AppConstants.APP_USER_API)
@@ -55,13 +55,8 @@ public class AppUserController {
     }
 
     @PatchMapping("/{id}/status")
-    public AppUserResponse updateStatus(@PathVariable String id, @RequestBody Map<String, String> body) {
-        String status = body.get("status");
-        if (status == null || (!status.equals("ACTIVE") && !status.equals("INACTIVE"))) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "status must be ACTIVE or INACTIVE");
-        }
-        return appUserService.updateStatus(id, status);
+    public AppUserResponse updateStatus(@PathVariable String id, @Valid @RequestBody UserStatusRequest request) {
+        return appUserService.updateStatus(id, request.getStatus());
     }
 
     @PutMapping("/{id}/skills")

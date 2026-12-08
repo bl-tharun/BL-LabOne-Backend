@@ -6,8 +6,9 @@ import jakarta.persistence.*;
 @Table(name = "skill")
 public class Skill {
 
+    // Assigned by the app (SkillRepository.insert), not by AUTO_INCREMENT: TiDB hands out ids in large batches
+    // and its counter ran past what the SMALLINT UNSIGNED column holds, so every new skill failed.
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "id")
     private Short id;
 
