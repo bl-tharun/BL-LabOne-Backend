@@ -64,7 +64,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(AuthenticationException.class)
     ProblemDetail authenticationFailed(AuthenticationException ex, HttpServletRequest request) {
-        return problem(HttpStatus.UNAUTHORIZED, ex.getMessage(), request);
+        log.warn("Authentication failed: {}", ex.getMessage());
+        return problem(HttpStatus.UNAUTHORIZED, "You don't have access to LabOne", request);
     }
 
     // Method-security (@PreAuthorize) throws inside MVC before Security's AccessDeniedHandler runs.

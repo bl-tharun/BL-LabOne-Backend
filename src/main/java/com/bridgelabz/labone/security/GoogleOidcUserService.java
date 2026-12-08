@@ -1,10 +1,10 @@
 package com.bridgelabz.labone.security;
 
-import com.bridgelabz.labone.entity.AppUser;
-import com.bridgelabz.labone.entity.Designation;
-import com.bridgelabz.labone.repository.DesignationRepository;
+import com.bridgelabz.labone.dto.response.MeResponse;
 import com.bridgelabz.labone.service.AppUserService;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -18,22 +18,22 @@ import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.stereotype.Service;
 
 /**
- * Validates Google OIDC sign-ins against the Workspace domain and provisioned active app_user rows (AUTH-01, AUTH-05).
+ * Validates Google OIDC sign-ins against the Workspace domain and delegates active-user lookup to AppUserService.
  */
 @Service
 public class GoogleOidcUserService implements OAuth2UserService<OidcUserRequest, OidcUser> {
 
+    private static final Logger log = LoggerFactory.getLogger(GoogleOidcUserService.class);
+    private static final String GENERIC_ACCESS_DENIED = "You don't have access to LabOne";
+
     private final OidcUserService delegate = new OidcUserService();
     private final AppUserService appUserService;
-    private final DesignationRepository designationRepository;
     private final String hostedDomain;
 
     public GoogleOidcUserService(
             AppUserService appUserService,
-            DesignationRepository designationRepository,
             @Value("${app.security.hosted-domain:}") String hostedDomain) {
         this.appUserService = appUserService;
-        this.designationRepository = designationRepository;
         this.hostedDomain = hostedDomain;
     }
 
@@ -44,57 +44,60 @@ public class GoogleOidcUserService implements OAuth2UserService<OidcUserRequest,
     }
 
     /**
-     * Enforces verified email, Workspace hosted domain (hd), active provisioning, and designation lookup.
+     * Enforces verified email, Workspace hosted domain (hd), and active provisioning via AppUserService.
      */
     public AppOidcUser authenticateOidcUser(OidcUser oidcUser) {
         if (!Boolean.TRUE.equals(oidcUser.getEmailVerified())) {
-            throw unauthorized("Google account email is not verified");
+            log.warn("Google sign-in rejected: unverified email sub={}", oidcUser.getSubject());
+            throw unauthorized();
         }
 
         if (hostedDomain != null && !hostedDomain.isBlank()) {
             String hd = oidcUser.getClaimAsString("hd");
             if (!hostedDomain.equalsIgnoreCase(hd)) {
-                throw unauthorized("Google account must belong to " + hostedDomain);
+                log.warn("Google sign-in rejected: disallowed hosted domain hd={}", hd);
+                throw unauthorized();
             }
         }
 
-        final AppUser user;
         try {
-            user = appUserService.authenticateGoogleUser(oidcUser.getEmail(), oidcUser.getSubject());
+            MeResponse profile = appUserService.authenticateGoogleUser(oidcUser.getEmail(), oidcUser.getSubject());
+            return new AppOidcUser(oidcUser, profile);
         } catch (AuthenticationException ex) {
-            throw unauthorized(ex.getMessage());
+            throw unauthorized();
         }
-
-        Designation designation = designationRepository.findById(user.getDesignationCode())
-                .orElseThrow(() -> unauthorized("User designation is not configured"));
-
-        AppUserPrincipal principal = AppUserPrincipal.from(user, designation);
-        return new AppOidcUser(oidcUser, principal);
     }
 
-    private static OAuth2AuthenticationException unauthorized(String message) {
-        return new OAuth2AuthenticationException(new OAuth2Error("unauthorized_user", message, null), message);
+    private static OAuth2AuthenticationException unauthorized() {
+        return new OAuth2AuthenticationException(
+                new OAuth2Error("unauthorized_user", GENERIC_ACCESS_DENIED, null),
+                GENERIC_ACCESS_DENIED
+        );
     }
 
     /**
-     * Bridges Spring Security's OidcUser contract with the internal AppUserPrincipal used by /api/v1/me and ScopeService.
+     * Bridges Spring Security's OidcUser contract with the internal MeResponse DTO without exposing JPA entities.
      */
     public static final class AppOidcUser extends DefaultOidcUser {
 
-        private final AppUserPrincipal appUser;
+        private final MeResponse profile;
 
-        public AppOidcUser(OidcUser delegate, AppUserPrincipal appUser) {
+        public AppOidcUser(OidcUser delegate, MeResponse profile) {
             super(
-                    List.of(new SimpleGrantedAuthority("ROLE_" + appUser.designationCode())),
+                    List.of(new SimpleGrantedAuthority("ROLE_" + profile.designation().code())),
                     delegate.getIdToken(),
                     delegate.getUserInfo(),
                     "sub"
             );
-            this.appUser = appUser;
+            this.profile = profile;
         }
 
-        public AppUserPrincipal appUser() {
-            return appUser;
+        public String userId() {
+            return profile.id();
+        }
+
+        public MeResponse profile() {
+            return profile;
         }
     }
 }
