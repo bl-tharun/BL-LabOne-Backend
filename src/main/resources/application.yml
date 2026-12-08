@@ -27,6 +27,22 @@ spring:
 server:
   port: ${PORT:8080}       # Render sets PORT
 
+app:
+  security:
+    google:
+      # Google OAuth 2.0 Web Client ID; staging and prod get this from Render environment variables.
+      client-id: ${GOOGLE_CLIENT_ID}
+      # Restrict Google Workspace sign-in to the company domain (AUTH-01).
+      hosted-domain: ${GOOGLE_HOSTED_DOMAIN:bridgelabz.com}
+      jwk-set-uri: https://www.googleapis.com/oauth2/v3/certs
+    jwt:
+      # Minimum 32-byte HS256 secret; staging and prod get this from Render environment variables.
+      secret: ${JWT_SECRET}
+      expiration: 8h       # 8-hour app JWT (AUTH-02, D-11)
+  cors:
+    # Comma-separated frontend origins; staging and prod get this from Render environment variables.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS}
+
 management:
   endpoint:
     health:

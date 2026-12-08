@@ -1,5 +1,7 @@
 package com.bridgelabz.labone.exception;
 
+import jakarta.servlet.http.HttpServletRequest;
+import java.net.URI;
 import java.util.List;
 import java.util.Map;
 
@@ -13,6 +15,8 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -56,6 +60,26 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     ProblemDetail dataIntegrity(DataIntegrityViolationException ex) {
         log.warn("Data integrity violation", ex);
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "The change conflicts with existing data");
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    ProblemDetail authenticationFailed(AuthenticationException ex, HttpServletRequest request) {
+        log.warn("Authentication failed: {}", ex.getMessage());
+        return problem(HttpStatus.UNAUTHORIZED, "You don't have access to LabOne", request);
+    }
+
+    // Method-security (@PreAuthorize) throws inside MVC before Security's AccessDeniedHandler runs.
+    @ExceptionHandler(AccessDeniedException.class)
+    ProblemDetail accessDenied(AccessDeniedException ex, HttpServletRequest request) {
+        return problem(HttpStatus.FORBIDDEN, "Access denied", request);
+    }
+
+    private ProblemDetail problem(HttpStatus status, String detail, HttpServletRequest request) {
+        ProblemDetail body = ProblemDetail.forStatusAndDetail(status, detail);
+        body.setType(URI.create("about:blank"));
+        body.setTitle(status.getReasonPhrase());
+        body.setInstance(URI.create(request.getRequestURI()));
+        return body;
     }
 
     @ExceptionHandler(Exception.class)

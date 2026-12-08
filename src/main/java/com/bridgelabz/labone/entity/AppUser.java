@@ -4,9 +4,9 @@ import jakarta.persistence.*;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
-import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Locale;
 import java.util.UUID;
 
 @Entity
@@ -14,7 +14,7 @@ import java.util.UUID;
 public class AppUser {
 
     @Id
-    @JdbcTypeCode(SqlTypes.CHAR)
+    @JdbcTypeCode(SqlTypes.CHAR) // CHAR(36) column; Hibernate would expect VARCHAR
     @Column(name = "id", length = 36, nullable = false)
     private String id;
 
@@ -67,7 +67,7 @@ public class AppUser {
     private String googleSubject;
 
     @Column(name = "last_login_at")
-    private LocalDateTime lastLoginAt;
+    private Instant lastLoginAt;
 
     @Column(name = "created_at", updatable = false,
             columnDefinition = "TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
@@ -85,7 +85,7 @@ public class AppUser {
         if (this.id == null) {
             this.id = UUID.randomUUID().toString();
         }
-        if (this.status == null) {
+        if (this.status == null || this.status.isBlank()) {
             this.status = "ACTIVE";
         }
         if (this.capacityHours == null) {
@@ -104,7 +104,11 @@ public class AppUser {
     public void setId(String id) { this.id = id; }
 
     public String getEmail() { return email; }
-    public void setEmail(String email) { this.email = email; }
+
+    public void setEmail(String email) {
+        // V1 schema uses utf8mb4_bin (case-sensitive), so normalize all stored emails to lower-case.
+        this.email = email == null ? null : email.strip().toLowerCase(Locale.ROOT);
+    }
 
     public String getFullName() { return fullName; }
     public void setFullName(String fullName) { this.fullName = fullName; }
@@ -148,8 +152,8 @@ public class AppUser {
     public String getGoogleSubject() { return googleSubject; }
     public void setGoogleSubject(String googleSubject) { this.googleSubject = googleSubject; }
 
-    public LocalDateTime getLastLoginAt() { return lastLoginAt; }
-    public void setLastLoginAt(LocalDateTime lastLoginAt) { this.lastLoginAt = lastLoginAt; }
+    public Instant getLastLoginAt() { return lastLoginAt; }
+    public void setLastLoginAt(Instant lastLoginAt) { this.lastLoginAt = lastLoginAt; }
 
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
