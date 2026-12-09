@@ -289,8 +289,9 @@ public class AppUserServiceImpl implements AppUserService {
         }
 
         if (user.getGoogleSubject() == null) {
-            // TODO(BLO-20): emit an audit_log entry when google_subject is first bound (NFR-06).
             user.setGoogleSubject(googleSubject);
+            auditService.log("GOOGLE_SUBJECT_BOUND", "app_user", user.getId(), user.getId(),
+                    "Google account first bound for: " + user.getEmail(), null, null);
         }
         user.setLastLoginAt(Instant.now(clock));
         AppUser savedUser = appUserRepository.save(user);
