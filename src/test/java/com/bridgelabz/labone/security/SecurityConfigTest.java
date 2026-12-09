@@ -30,6 +30,7 @@ import com.bridgelabz.labone.repository.SkillRepository;
 import com.bridgelabz.labone.repository.UserSkillRepository;
 import com.bridgelabz.labone.service.AppUserService;
 import com.bridgelabz.labone.service.DesignationService;
+import com.bridgelabz.labone.service.ScopeService;
 import com.bridgelabz.labone.service.impl.AppUserServiceImpl;
 import java.time.Clock;
 import java.time.Duration;
@@ -457,6 +458,11 @@ class SecurityConfigTest {
         @Bean
         DesignationService designationService() {
             return mock(DesignationService.class);
+        }
+
+        @Bean
+        ScopeService scopeService() {
+            return mock(ScopeService.class);
         }
 
         @Bean
