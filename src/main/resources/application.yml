@@ -26,6 +26,11 @@ spring:
 
 server:
   port: ${PORT:8080}       # Render sets PORT
+  forward-headers-strategy: framework   # client IP from Render's X-Forwarded-For, not the proxy's address
+
+logging:
+  pattern:
+    correlation: "[%X{requestId:-}] "   # request ID (X-Request-Id) on every log line of a request
 
 app:
   security:

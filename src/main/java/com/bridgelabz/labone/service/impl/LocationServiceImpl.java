@@ -28,6 +28,7 @@ public class LocationServiceImpl implements LocationService {
     }
 
     @Override
+    @Transactional
     public LocationResponse createLocation(LocationRequest request) {
 
         if (locationRepository.existsByCode(request.getCode())) {
@@ -74,6 +75,7 @@ public class LocationServiceImpl implements LocationService {
     }
 
     @Override
+    @Transactional
     public LocationResponse updateLocation(String id, LocationRequest request) {
 
         Location location = locationRepository.findById(id)

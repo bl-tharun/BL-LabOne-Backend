@@ -22,7 +22,6 @@ import com.bridgelabz.labone.service.DesignationService;
 
 import java.time.Clock;
 import java.time.Instant;
-import org.springframework.web.server.ResponseStatusException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -174,11 +173,11 @@ public class AppUserServiceImpl implements AppUserService {
             throw new ConflictException("Cannot deactivate: user has active direct reports");
         }
 
-        String oldStatus = appUser.getStatus();
+        AppUserResponse before = loadAndConvertToResponse(appUser);
         appUser.setStatus(status);
         AppUserResponse after = loadAndConvertToResponse(appUserRepository.save(appUser));
         auditService.log("UPDATE_STATUS", "app_user", id, id,
-                "Status changed from " + oldStatus + " to " + status, null, after);
+                "Status changed from " + before.getStatus() + " to " + status, before, after);
         return after;
     }
 
@@ -194,6 +193,7 @@ public class AppUserServiceImpl implements AppUserService {
             }
         }
 
+        AppUserResponse before = loadAndConvertToResponse(appUser);
         Map<Short, UserSkill> existingMap = userSkillRepository.findByUserId(id)
                 .stream().collect(Collectors.toMap(UserSkill::getSkillId, us -> us));
 
@@ -217,7 +217,7 @@ public class AppUserServiceImpl implements AppUserService {
 
         AppUserResponse after = loadAndConvertToResponse(appUser);
         auditService.log("UPDATE_SKILLS", "app_user", id, id,
-                "Skills updated for: " + appUser.getEmail(), null, after);
+                "Skills updated for: " + appUser.getEmail(), before, after);
         return after;
     }
 
@@ -245,21 +245,32 @@ public class AppUserServiceImpl implements AppUserService {
     }
 
     private void checkDemotionGuard(String userId, String newDesignationCode) {
-        short newRank = designationService.getDesignationByCode(newDesignationCode).getRank();
-        List<AppUser> directReports = appUserRepository.findByManagerId(userId);
-        for (AppUser report : directReports) {
-            if (!"ACTIVE".equals(report.getStatus())) continue;
-            try {
-                short reportRank = designationService.getDesignationByCode(report.getDesignationCode()).getRank();
-                if (newRank <= reportRank) {
-                    throw new BusinessRuleException(
-                            "Cannot change designation: direct report " + report.getFullName()
-                            + " (" + report.getDesignationCode() + ") would rank at or above the new designation");
-                }
-            } catch (ResponseStatusException ignored) {
-                // report has an unknown designation code — cannot block demotion
+        List<AppUser> activeReports = appUserRepository.findByManagerId(userId).stream()
+                .filter(report -> STATUS_ACTIVE.equals(report.getStatus()))
+                .toList();
+        Set<String> codes = new HashSet<>();
+        codes.add(newDesignationCode);
+        activeReports.forEach(report -> codes.add(report.getDesignationCode()));
+        Map<String, Short> ranks = designationService.getRanksByCode(codes);
+
+        short newRank = requireRank(ranks, newDesignationCode);
+        for (AppUser report : activeReports) {
+            Short reportRank = ranks.get(report.getDesignationCode());
+            // A report with an unknown designation code has no rank to compare, so it cannot block the change.
+            if (reportRank != null && newRank <= reportRank) {
+                throw new BusinessRuleException(
+                        "Cannot change designation: direct report " + report.getFullName()
+                        + " (" + report.getDesignationCode() + ") would rank at or above the new designation");
             }
         }
+    }
+
+    private static short requireRank(Map<String, Short> ranks, String designationCode) {
+        Short rank = ranks.get(designationCode);
+        if (rank == null) {
+            throw new BusinessRuleException("Unknown designation: " + designationCode);
+        }
+        return rank;
     }
 
     @Override
@@ -290,7 +301,7 @@ public class AppUserServiceImpl implements AppUserService {
 
         if (user.getGoogleSubject() == null) {
             user.setGoogleSubject(googleSubject);
-            auditService.log("GOOGLE_SUBJECT_BOUND", "app_user", user.getId(), user.getId(),
+            auditService.logAsActor(user.getId(), "GOOGLE_SUBJECT_BOUND", "app_user", user.getId(), user.getId(),
                     "Google account first bound for: " + user.getEmail(), null, null);
         }
         user.setLastLoginAt(Instant.now(clock));
@@ -403,8 +414,12 @@ public class AppUserServiceImpl implements AppUserService {
             throw new BusinessRuleException("Manager must be ACTIVE");
         }
 
-        short userRank = designationService.getDesignationByCode(userDesignationCode).getRank();
-        short managerRank = designationService.getDesignationByCode(manager.getDesignationCode()).getRank();
+        Set<String> codes = new HashSet<>();
+        codes.add(userDesignationCode);
+        codes.add(manager.getDesignationCode());
+        Map<String, Short> ranks = designationService.getRanksByCode(codes);
+        short userRank = requireRank(ranks, userDesignationCode);
+        short managerRank = requireRank(ranks, manager.getDesignationCode());
 
         if (managerRank <= userRank) {
             throw new BusinessRuleException("Manager must have a higher rank than the user");

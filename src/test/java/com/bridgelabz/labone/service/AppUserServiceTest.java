@@ -2,7 +2,6 @@ package com.bridgelabz.labone.service;
 
 import com.bridgelabz.labone.dto.request.AppUserRequest;
 import com.bridgelabz.labone.dto.request.UserSkillRequest;
-import com.bridgelabz.labone.dto.response.DesignationResponse;
 import com.bridgelabz.labone.entity.AppUser;
 import com.bridgelabz.labone.entity.Skill;
 import com.bridgelabz.labone.entity.UserSkill;
@@ -25,6 +24,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -46,14 +46,9 @@ class AppUserServiceTest {
 
     private AppUser manager;
     private AppUser user;
-    private DesignationResponse ceoResponse;
-    private DesignationResponse seResponse;
 
     @BeforeEach
     void setUp() {
-        ceoResponse = new DesignationResponse("CEO", "Chief Executive Officer", (short) 100, null, null);
-        seResponse  = new DesignationResponse("SE",  "Software Engineer",       (short) 20,  null, null);
-
         manager = new AppUser();
         manager.setId("manager-id");
         manager.setStatus("ACTIVE");
@@ -100,7 +95,7 @@ class AppUserServiceTest {
 
         when(appUserRepository.existsByEmail(any())).thenReturn(false);
         when(appUserRepository.findById("ceo2-id")).thenReturn(Optional.of(ceoManager));
-        when(designationService.getDesignationByCode("CEO")).thenReturn(ceoResponse);
+        when(designationService.getRanksByCode(any())).thenReturn(Map.of("CEO", (short) 100));
 
         AppUserRequest req = buildRequest("CEO", "ceo2-id");
         assertThatThrownBy(() -> service.createAppUser(req))
@@ -127,8 +122,7 @@ class AppUserServiceTest {
         when(appUserRepository.findById("a")).thenReturn(Optional.of(userA));
         when(appUserRepository.existsByEmailAndIdNot(any(), eq("a"))).thenReturn(false);
         when(appUserRepository.findById("b")).thenReturn(Optional.of(userB));
-        when(designationService.getDesignationByCode("SE")).thenReturn(seResponse);
-        when(designationService.getDesignationByCode("CEO")).thenReturn(ceoResponse);
+        when(designationService.getRanksByCode(any())).thenReturn(Map.of("SE", (short) 20, "CEO", (short) 100));
 
         AppUserRequest req = buildRequest("SE", "b");
         req.setEmail("a@test.com");
@@ -141,9 +135,6 @@ class AppUserServiceTest {
 
     @Test
     void updateUser_demotion_activeReportWouldRankAbove_throwsBusinessRule() {
-        DesignationResponse sseResponse = new DesignationResponse("SSE", "Senior SE", (short) 40, null, null);
-        DesignationResponse jseResponse = new DesignationResponse("JSE", "Junior SE",  (short) 10, null, null);
-
         AppUser ceoUser = new AppUser();
         ceoUser.setId("ceo-id");
         ceoUser.setStatus("ACTIVE");
@@ -160,8 +151,7 @@ class AppUserServiceTest {
         when(appUserRepository.existsByEmailAndIdNot(any(), eq("ceo-id"))).thenReturn(false);
         when(appUserRepository.findByManagerId("ceo-id")).thenReturn(List.of(sseReport));
         // new designation JSE rank 10, report SSE rank 40 → should block
-        when(designationService.getDesignationByCode("JSE")).thenReturn(jseResponse);
-        when(designationService.getDesignationByCode("SSE")).thenReturn(sseResponse);
+        when(designationService.getRanksByCode(any())).thenReturn(Map.of("JSE", (short) 10, "SSE", (short) 40));
 
         AppUserRequest req = buildRequest("JSE", null); // demote to JSE
         req.setEmail("ceo@test.com");
@@ -172,8 +162,6 @@ class AppUserServiceTest {
 
     @Test
     void updateUser_demotion_inactiveReportOnly_succeeds() {
-        DesignationResponse jseResponse = new DesignationResponse("JSE", "Junior SE", (short) 10, null, null);
-
         AppUser ceoUser = new AppUser();
         ceoUser.setId("ceo-id");
         ceoUser.setStatus("ACTIVE");
@@ -189,7 +177,7 @@ class AppUserServiceTest {
         when(appUserRepository.findById("ceo-id")).thenReturn(Optional.of(ceoUser));
         when(appUserRepository.existsByEmailAndIdNot(any(), eq("ceo-id"))).thenReturn(false);
         when(appUserRepository.findByManagerId("ceo-id")).thenReturn(List.of(inactiveReport));
-        when(designationService.getDesignationByCode("JSE")).thenReturn(jseResponse);
+        when(designationService.getRanksByCode(any())).thenReturn(Map.of("JSE", (short) 10));
         when(appUserRepository.save(any())).thenReturn(ceoUser);
         when(userSkillRepository.findByUserId("ceo-id")).thenReturn(List.of());
 
@@ -198,6 +186,54 @@ class AppUserServiceTest {
         service.updateAppUser("ceo-id", req); // should not throw
 
         verify(appUserRepository).save(any());
+    }
+
+    @Test
+    void updateUser_demotion_reportWithUnknownDesignation_isSkipped() {
+        AppUser ceoUser = new AppUser();
+        ceoUser.setId("ceo-id");
+        ceoUser.setStatus("ACTIVE");
+        ceoUser.setDesignationCode("CEO");
+        ceoUser.setEmail("ceo@test.com");
+
+        AppUser unknownReport = new AppUser();
+        unknownReport.setId("r-id");
+        unknownReport.setStatus("ACTIVE");
+        unknownReport.setDesignationCode("RETIRED_CODE");
+
+        when(appUserRepository.findById("ceo-id")).thenReturn(Optional.of(ceoUser));
+        when(appUserRepository.existsByEmailAndIdNot(any(), eq("ceo-id"))).thenReturn(false);
+        when(appUserRepository.findByManagerId("ceo-id")).thenReturn(List.of(unknownReport));
+        when(designationService.getRanksByCode(any())).thenReturn(Map.of("JSE", (short) 10));
+        when(appUserRepository.save(any())).thenReturn(ceoUser);
+        when(userSkillRepository.findByUserId("ceo-id")).thenReturn(List.of());
+
+        AppUserRequest req = buildRequest("JSE", null);
+        req.setEmail("ceo@test.com");
+        service.updateAppUser("ceo-id", req);
+
+        verify(appUserRepository).save(any());
+    }
+
+    @Test
+    void updateUser_unknownNewDesignation_throwsBusinessRule() {
+        AppUser ceoUser = new AppUser();
+        ceoUser.setId("ceo-id");
+        ceoUser.setStatus("ACTIVE");
+        ceoUser.setDesignationCode("CEO");
+        ceoUser.setEmail("ceo@test.com");
+
+        when(appUserRepository.findById("ceo-id")).thenReturn(Optional.of(ceoUser));
+        when(appUserRepository.existsByEmailAndIdNot(any(), eq("ceo-id"))).thenReturn(false);
+        when(appUserRepository.findByManagerId("ceo-id")).thenReturn(List.of());
+        when(designationService.getRanksByCode(any())).thenReturn(Map.of());
+
+        AppUserRequest req = buildRequest("NO_SUCH_CODE", null);
+        req.setEmail("ceo@test.com");
+        assertThatThrownBy(() -> service.updateAppUser("ceo-id", req))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("Unknown designation");
+        verify(appUserRepository, never()).save(any());
     }
 
     // --- updateStatus ---
