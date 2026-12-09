@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -25,6 +26,16 @@ public interface AppUserRepository extends JpaRepository<AppUser, String> {
 
     List<AppUser> findByManagerId(String managerId);
 
+    default Page<AppUser> findWithFilters(
+            String q,
+            String locationId,
+            String coeLabId,
+            String designationCode,
+            String status,
+            Pageable pageable) {
+        return findWithFilters(q, locationId, coeLabId, designationCode, status, false, List.of(""), pageable);
+    }
+
     @Query("""
             SELECT u FROM AppUser u
             WHERE (:q IS NULL OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :q, '%'))
@@ -33,6 +44,7 @@ public interface AppUserRepository extends JpaRepository<AppUser, String> {
             AND (:coeLabId IS NULL OR u.coeLabId = :coeLabId)
             AND (:designationCode IS NULL OR u.designationCode = :designationCode)
             AND (:status IS NULL OR u.status = :status)
+            AND (:scoped = false OR u.id IN :visibleUserIds)
             """)
     Page<AppUser> findWithFilters(
             @Param("q") String q,
@@ -40,6 +52,8 @@ public interface AppUserRepository extends JpaRepository<AppUser, String> {
             @Param("coeLabId") String coeLabId,
             @Param("designationCode") String designationCode,
             @Param("status") String status,
+            @Param("scoped") boolean scoped,
+            @Param("visibleUserIds") Collection<String> visibleUserIds,
             Pageable pageable);
 
     @Query("""
@@ -53,6 +67,7 @@ public interface AppUserRepository extends JpaRepository<AppUser, String> {
             AND (:coeLabId IS NULL OR u.coeLabId = :coeLabId)
             AND (:designationCode IS NULL OR u.designationCode = :designationCode)
             AND (:status IS NULL OR u.status = :status)
+            AND (:scoped = false OR u.id IN :visibleUserIds)
             """)
     Page<AppUser> findWithFiltersAndSkill(
             @Param("q") String q,
@@ -61,5 +76,7 @@ public interface AppUserRepository extends JpaRepository<AppUser, String> {
             @Param("designationCode") String designationCode,
             @Param("status") String status,
             @Param("skillName") String skillName,
+            @Param("scoped") boolean scoped,
+            @Param("visibleUserIds") Collection<String> visibleUserIds,
             Pageable pageable);
 }
