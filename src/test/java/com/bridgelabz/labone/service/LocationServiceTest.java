@@ -25,33 +25,25 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
 class LocationServiceTest {
-
     @Mock
     LocationRepository locationRepository;
-
     @Mock
     CoeLabRepository coeLabRepository;
-
     @Mock
     AppUserRepository appUserRepository;
-
     @InjectMocks
     LocationServiceImpl service;
-
     @Test
     void createLocation_uppercasesCodeAndSaves() {
         when(locationRepository.existsByCode("BLR-LAB")).thenReturn(false);
         when(locationRepository.existsByNameIgnoreCase("Bangalore")).thenReturn(false);
         when(locationRepository.save(any(Location.class))).thenAnswer(inv -> inv.getArgument(0));
-
         LocationRequest request = buildRequest("  blr-lab ", " Bangalore ", " HeadOffice ");
         LocationResponse response = service.createLocation(request);
-
         assertThat(response.getCode()).isEqualTo("BLR-LAB");
         assertThat(response.getName()).isEqualTo("Bangalore");
         assertThat(response.getKind()).isEqualTo("HeadOffice");
     }
-
     @Test
     void createLocation_duplicateCode_throwsConflict() {
         when(locationRepository.existsByCode("BLR-LAB")).thenReturn(true);

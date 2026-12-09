@@ -2,6 +2,12 @@
 package com.bridgelabz.labone.entity;
 
 import jakarta.persistence.*;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -13,19 +19,33 @@ import java.util.List;
 public class Designation {
 
     @Id
+    @NotBlank(message = "Designation code is required")
+    @Size(max = 40, message = "Designation code cannot exceed 40 characters")
     @Column(name = "code", length = 40, nullable = false)
     private String code;
 
+    @NotBlank(message = "Designation name is required")
+    @Size(max = 120, message = "Designation name cannot exceed 120 characters")
     @Column(name = "name", length = 120, nullable = false, unique = true)
     private String name;
 
     // the column is nrank because RANK is a reserved word in MySQL 8
+    @NotNull(message = "Designation rank is required")
+    @Min(value = 1, message = "Designation rank must be at least 1")
+    @Max(value = 100, message = "Designation rank cannot exceed 100")
     @Column(name = "nrank", nullable = false)
     private Short rank;
 
+    @NotBlank(message = "Home view is required")
+    @Size(max = 80, message = "Home view cannot exceed 80 characters")
+    @Pattern(
+            regexp = "^(executive-overview|operations|coe-labs|lab-overview|team-overview|my-day|dashboard)$",
+            message = "Invalid home view"
+    )
     @Column(name = "home_view", length = 80, nullable = false)
     private String homeView;
 
+    @NotNull(message = "logsTime is required")
     @Column(name = "logs_time", nullable = false)
     private Boolean logsTime;
 

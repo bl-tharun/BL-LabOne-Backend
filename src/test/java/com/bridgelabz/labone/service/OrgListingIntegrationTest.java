@@ -34,4 +34,6 @@ class OrgListingIntegrationTest extends IntegrationTest {
         assertThat(page.getTotalElements()).isEqualTo(10);
         assertThat(page.getTotalPages()).isEqualTo(4);
     }
+
 }
+

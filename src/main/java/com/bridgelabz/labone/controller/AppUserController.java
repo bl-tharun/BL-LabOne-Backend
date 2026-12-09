@@ -21,17 +21,14 @@ import java.util.List;
 public class AppUserController {
 
     private final AppUserService appUserService;
-
     public AppUserController(AppUserService appUserService) {
         this.appUserService = appUserService;
     }
-
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public AppUserResponse createAppUser(@Valid @RequestBody AppUserRequest request) {
         return appUserService.createAppUser(request);
     }
-
     @GetMapping
     public PagedModel<AppUserResponse> getAllAppUsers(
             @RequestParam(required = false) String q,
@@ -43,7 +40,6 @@ public class AppUserController {
             Pageable pageable) {
         return new PagedModel<>(appUserService.getAllAppUsers(q, locationId, coeLabId, designationCode, status, skill, pageable));
     }
-
     @GetMapping("/{id}")
     public AppUserResponse getAppUserById(@PathVariable String id) {
         return appUserService.getAppUserById(id);
