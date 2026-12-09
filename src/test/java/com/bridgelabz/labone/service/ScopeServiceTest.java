@@ -1,5 +1,6 @@
 package com.bridgelabz.labone.service;
 
+import com.bridgelabz.labone.dto.response.MeResponse;
 import com.bridgelabz.labone.dto.response.ScopeContext;
 import com.bridgelabz.labone.entity.AppUser;
 import com.bridgelabz.labone.entity.Designation;
@@ -7,6 +8,7 @@ import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.DesignationRepository;
 import com.bridgelabz.labone.service.impl.ScopeServiceImpl;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -16,7 +18,10 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.List;
 import java.util.Optional;
@@ -25,11 +30,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyShort;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -48,9 +55,55 @@ class ScopeServiceTest {
 
     @BeforeEach
     void setUp() {
+        SecurityContextHolder.clearContext();
         scopeService = new ScopeServiceImpl(appUserRepository, designationRepository, jdbcTemplate);
-        lenient().when(appUserRepository.findByManagerId(anyString())).thenReturn(List.of());
+        lenient().when(appUserRepository.findAllIdAndManagerId()).thenReturn(List.of());
         lenient().when(jdbcTemplate.queryForList(anyString(), eq(String.class), anyString())).thenReturn(List.of());
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+    }
+
+    // --- currentScope() fail-closed ---
+
+    @Test
+    void currentScope_noAuthentication_throwsBadCredentials() {
+        assertThatThrownBy(() -> scopeService.currentScope())
+                .isInstanceOf(BadCredentialsException.class)
+                .hasMessage("You don't have access to LabOne");
+    }
+
+    @Test
+    void currentScope_nonMeResponsePrincipal_throwsBadCredentials() {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("anonymous", "n/a", List.of()));
+
+        assertThatThrownBy(() -> scopeService.currentScope())
+                .isInstanceOf(BadCredentialsException.class)
+                .hasMessage("You don't have access to LabOne");
+    }
+
+    @Test
+    void currentScope_authenticatedMeResponse_resolvesScope() {
+        AppUser ceo = user("ceo-1", "CEO", "ACTIVE", "loc-1", null);
+        Designation ceoDesig = designation("CEO", (short) 100, "ORG", List.of("MANAGE_PEOPLE"));
+        when(appUserRepository.findById("ceo-1")).thenReturn(Optional.of(ceo));
+        when(designationRepository.findById("CEO")).thenReturn(Optional.of(ceoDesig));
+
+        MeResponse me = new MeResponse(
+                "ceo-1", "CEO", "ceo@bridgelabz.com",
+                new MeResponse.DesignationSummary("CEO", "CEO", (short) 100, false),
+                new MeResponse.ScopeSummary("ORG", "Org", "loc-1", null),
+                "dashboard");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(me, null, List.of()));
+
+        ScopeContext scope = scopeService.currentScope();
+
+        assertThat(scope.userId()).isEqualTo("ceo-1");
+        assertThat(scope.orgWide()).isTrue();
     }
 
     // --- All 7 scope_levels ---
@@ -72,6 +125,10 @@ class ScopeServiceTest {
         assertThat(scope.permissions()).containsExactlyInAnyOrder(
                 "MANAGE_LOCATIONS", "MANAGE_COE_LABS", "MANAGE_PEOPLE");
         assertThat(scopeService.canAccessUser(scope, "anyone-else")).isTrue();
+        verify(appUserRepository, never()).findAllIdAndManagerId();
+        verify(appUserRepository, never()).findUserIdsByDesignationRankLessThan(anyShort());
+        verify(appUserRepository, never()).findWithFilters(any(), any(), any(), any(), any(), any());
+        verifyNoInteractions(jdbcTemplate);
     }
 
     @Test
@@ -90,23 +147,37 @@ class ScopeServiceTest {
         assertThat(scope.locationId()).isEqualTo("loc-blr");
         assertThat(scope.visibleUserIds()).isEmpty();
         assertThat(scopeService.canAccessUser(scope, "remote-user")).isTrue();
+        verify(appUserRepository, never()).findAllIdAndManagerId();
+        verify(appUserRepository, never()).findUserIdsByDesignationRankLessThan(anyShort());
+        verify(appUserRepository, never()).findWithFilters(any(), any(), any(), any(), any(), any());
+        verifyNoInteractions(jdbcTemplate);
     }
 
     @Test
-    void resolveForUser_belowCtoScope_setsOrgWide() {
+    void resolveForUser_belowCtoScope_isNotOrgWideAndExcludesCeo() {
         AppUser cto = user("cto-1", "CTO", "ACTIVE", "loc-blr", null);
         Designation ctoDesig = designation("CTO", (short) 90, "BELOW_CTO",
                 List.of("MANAGE_COE_LABS", "MANAGE_PEOPLE"));
 
         when(appUserRepository.findById("cto-1")).thenReturn(Optional.of(cto));
         when(designationRepository.findById("CTO")).thenReturn(Optional.of(ctoDesig));
+        when(appUserRepository.findUserIdsByDesignationRankLessThan((short) 90))
+                .thenReturn(List.of("coe-1", "eng-1"));
 
         ScopeContext scope = scopeService.resolveForUser("cto-1");
 
-        assertThat(scope.orgWide()).isTrue();
+        assertThat(scope.orgWide()).isFalse();
         assertThat(scope.scopeLevel()).isEqualTo("BELOW_CTO");
-        assertThat(scope.visibleUserIds()).isEmpty();
+        assertThat(scope.visibleUserIds()).containsExactlyInAnyOrder("cto-1", "coe-1", "eng-1");
         assertThat(scopeService.canAccessUser(scope, "eng-1")).isTrue();
+        assertThat(scopeService.canAccessUser(scope, "cto-1")).isTrue();
+        assertThat(scopeService.canAccessUser(scope, "ceo-1")).isFalse();
+        assertThatThrownBy(() -> scopeService.assertCanAccessUser(scope, "ceo-1"))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .extracting(ex -> ((ResourceNotFoundException) ex).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        verify(appUserRepository, never()).findAllIdAndManagerId();
+        verifyNoInteractions(jdbcTemplate);
     }
 
     @Test
@@ -119,7 +190,8 @@ class ScopeServiceTest {
 
         when(appUserRepository.findById("coe-1")).thenReturn(Optional.of(coeHead));
         when(designationRepository.findById("COE_HEAD")).thenReturn(Optional.of(coeDesig));
-        when(appUserRepository.findByManagerId("coe-1")).thenReturn(List.of(directReport));
+        when(appUserRepository.findAllIdAndManagerId()).thenReturn(List.<Object[]>of(
+                new Object[]{"eng-lead-1", "coe-1"}));
         when(appUserRepository.findWithFilters(null, null, "lab-java", null, null, Pageable.unpaged()))
                 .thenReturn(new PageImpl<>(List.of(coeHead, coeMember)));
 
@@ -142,7 +214,8 @@ class ScopeServiceTest {
 
         when(appUserRepository.findById("aph-1")).thenReturn(Optional.of(aph));
         when(designationRepository.findById("ASST_PRACTICE_HEAD")).thenReturn(Optional.of(aphDesig));
-        when(appUserRepository.findByManagerId("aph-1")).thenReturn(List.of(report));
+        when(appUserRepository.findAllIdAndManagerId()).thenReturn(List.<Object[]>of(
+                new Object[]{"se-1", "aph-1"}));
 
         ScopeContext scope = scopeService.resolveForUser("aph-1");
 
@@ -161,10 +234,13 @@ class ScopeServiceTest {
 
         when(appUserRepository.findById("lead-1")).thenReturn(Optional.of(engLead));
         when(designationRepository.findById("ENG_LEAD")).thenReturn(Optional.of(leadDesig));
-        when(appUserRepository.findByManagerId("lead-1")).thenReturn(List.of(modLead));
-        when(appUserRepository.findByManagerId("mod-1")).thenReturn(List.of(sse));
         // Cycle: sse -> ase, and sse also points back to lead-1 and mod-1
-        when(appUserRepository.findByManagerId("sse-1")).thenReturn(List.of(ase, engLead, modLead));
+        when(appUserRepository.findAllIdAndManagerId()).thenReturn(List.of(
+                new Object[]{"mod-1", "lead-1"},
+                new Object[]{"sse-1", "mod-1"},
+                new Object[]{"ase-1", "sse-1"},
+                new Object[]{"lead-1", "sse-1"},
+                new Object[]{"mod-1", "sse-1"}));
 
         ScopeContext scope = scopeService.resolveForUser("lead-1");
 
@@ -184,7 +260,8 @@ class ScopeServiceTest {
 
         when(appUserRepository.findById("mod-1")).thenReturn(Optional.of(modLead));
         when(designationRepository.findById("MODULE_LEAD")).thenReturn(Optional.of(modDesig));
-        when(appUserRepository.findByManagerId("mod-1")).thenReturn(List.of(directReport));
+        when(appUserRepository.findAllIdAndManagerId()).thenReturn(List.<Object[]>of(
+                new Object[]{"se-direct", "mod-1"}));
         when(jdbcTemplate.queryForList("SELECT id FROM project WHERE lead_id = ?", String.class, "mod-1"))
                 .thenReturn(List.of("proj-1", "proj-2"));
         when(jdbcTemplate.queryForList(
@@ -212,7 +289,8 @@ class ScopeServiceTest {
 
         when(appUserRepository.findById("mod-1")).thenReturn(Optional.of(modLead));
         when(designationRepository.findById("MODULE_LEAD")).thenReturn(Optional.of(modDesig));
-        when(appUserRepository.findByManagerId("mod-1")).thenReturn(List.of(directReport));
+        when(appUserRepository.findAllIdAndManagerId()).thenReturn(List.<Object[]>of(
+                new Object[]{"se-direct", "mod-1"}));
 
         ScopeContext scope = noJdbcService.resolveForUser("mod-1");
 
@@ -273,7 +351,7 @@ class ScopeServiceTest {
                 java.util.Set.of(), "loc-1", null, true, java.util.Set.of(), java.util.Set.of(), java.util.Set.of());
         ScopeContext ctoScope = new ScopeContext(
                 "cto-1", "CTO", (short) 90, "BELOW_CTO",
-                java.util.Set.of(), "loc-1", null, true, java.util.Set.of(), java.util.Set.of(), java.util.Set.of());
+                java.util.Set.of(), "loc-1", null, false, java.util.Set.of("cto-1"), java.util.Set.of(), java.util.Set.of());
         ScopeContext aphScope = new ScopeContext(
                 "aph-1", "ASST_PRACTICE_HEAD", (short) 40, "COE_LAB_AND_REPORTING_LINE",
                 java.util.Set.of(), "loc-1", "lab-1", false, java.util.Set.of("aph-1"), java.util.Set.of(), java.util.Set.of());
@@ -327,28 +405,27 @@ class ScopeServiceTest {
     }
 
     @Test
-    void resolveForUser_missingOrBlankUser_throwsResourceNotFound404() {
+    void resolveForUser_missingOrBlankUser_throwsBadCredentials() {
         when(appUserRepository.findById("missing")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> scopeService.resolveForUser("missing"))
-                .isInstanceOf(ResourceNotFoundException.class)
-                .extracting(ex -> ((ResourceNotFoundException) ex).getStatusCode())
-                .isEqualTo(HttpStatus.NOT_FOUND);
+                .isInstanceOf(BadCredentialsException.class)
+                .hasMessage("You don't have access to LabOne");
 
         assertThatThrownBy(() -> scopeService.resolveForUser(" "))
-                .isInstanceOf(ResourceNotFoundException.class);
+                .isInstanceOf(BadCredentialsException.class)
+                .hasMessage("You don't have access to LabOne");
     }
 
     @Test
-    void resolveForUser_missingDesignation_throwsResourceNotFound404() {
+    void resolveForUser_missingDesignation_throwsBadCredentials() {
         AppUser active = user("u-1", "MISSING_CODE", "ACTIVE", "loc-1", "lab-1");
         when(appUserRepository.findById("u-1")).thenReturn(Optional.of(active));
         when(designationRepository.findById("MISSING_CODE")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> scopeService.resolveForUser("u-1"))
-                .isInstanceOf(ResourceNotFoundException.class)
-                .extracting(ex -> ((ResourceNotFoundException) ex).getStatusCode())
-                .isEqualTo(HttpStatus.NOT_FOUND);
+                .isInstanceOf(BadCredentialsException.class)
+                .hasMessage("You don't have access to LabOne");
     }
 
     // --- assertCanAccessUser & assertInScope (AUTH-04 404 masking) ---

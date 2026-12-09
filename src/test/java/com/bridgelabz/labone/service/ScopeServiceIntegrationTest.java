@@ -3,26 +3,34 @@ package com.bridgelabz.labone.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.bridgelabz.labone.IntegrationTest;
+import com.bridgelabz.labone.constant.AppConstants;
 import com.bridgelabz.labone.dto.response.ScopeContext;
 import com.bridgelabz.labone.entity.AppUser;
 import com.bridgelabz.labone.entity.Designation;
 import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.DesignationRepository;
+import com.bridgelabz.labone.security.AuthService;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
 
 /**
  * Integration tests for {@link ScopeService} and V3 designation scope/permissions on real TiDB (BLO-10).
  */
+@AutoConfigureMockMvc
 class ScopeServiceIntegrationTest extends IntegrationTest {
 
     private static final String LOC_BLR = "e11d9569-f075-11f1-95c0-d6fb7ec8ddca";
@@ -43,6 +51,15 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private AuthService authService;
+
+    @Autowired
+    private AppUserService appUserService;
 
     @Test
     void designationRepositoryLoadsScopeLevelAndPermissionsFromV3() {
@@ -152,6 +169,36 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
                 jdbcTemplate.update("DELETE FROM project_member WHERE project_id = ?", ledProjectId);
                 jdbcTemplate.update("DELETE FROM project WHERE id = ?", ledProjectId);
             }
+            if (!createdUserIds.isEmpty()) {
+                String placeholders = String.join(",", Collections.nCopies(createdUserIds.size(), "?"));
+                Object[] ids = createdUserIds.toArray();
+                jdbcTemplate.update("UPDATE app_user SET manager_id = NULL WHERE id IN (" + placeholders + ")", ids);
+                jdbcTemplate.update("DELETE FROM app_user WHERE id IN (" + placeholders + ")", ids);
+            }
+        }
+    }
+
+    @Test
+    void httpGetUser_enforcesScopeWithBearerJwt() throws Exception {
+        String runTag = UUID.randomUUID().toString().substring(0, 8);
+        List<String> createdUserIds = new ArrayList<>();
+
+        try {
+            AppUser ceo = saveUser("http-ceo-" + runTag + "@example.com", "HTTP CEO", "CEO", LOC_BLR, null, null, createdUserIds);
+            AppUser cto = saveUser("http-cto-" + runTag + "@example.com", "HTTP CTO", "CTO", LOC_BLR, null, null, createdUserIds);
+            AppUser se = saveUser("http-se-" + runTag + "@example.com", "HTTP SE", "SE", LOC_CHT, COE_CHT, null, createdUserIds);
+
+            String ctoToken = authService.refreshToken(appUserService.getActiveUserProfile(cto.getId())).token();
+
+            mockMvc.perform(get(AppConstants.APP_USER_API + "/" + se.getId())
+                            .header("Authorization", "Bearer " + ctoToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.id").value(se.getId()));
+
+            mockMvc.perform(get(AppConstants.APP_USER_API + "/" + ceo.getId())
+                            .header("Authorization", "Bearer " + ctoToken))
+                    .andExpect(status().isNotFound());
+        } finally {
             if (!createdUserIds.isEmpty()) {
                 String placeholders = String.join(",", Collections.nCopies(createdUserIds.size(), "?"));
                 Object[] ids = createdUserIds.toArray();
