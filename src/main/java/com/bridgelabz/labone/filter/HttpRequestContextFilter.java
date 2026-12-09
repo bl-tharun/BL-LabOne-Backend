@@ -12,11 +12,11 @@ import java.io.IOException;
 import java.util.UUID;
 
 @Component
-public class RequestContextFilter extends OncePerRequestFilter {
+public class HttpRequestContextFilter extends OncePerRequestFilter {
 
     private final RequestContext requestContext;
 
-    public RequestContextFilter(RequestContext requestContext) {
+    public HttpRequestContextFilter(RequestContext requestContext) {
         this.requestContext = requestContext;
     }
 

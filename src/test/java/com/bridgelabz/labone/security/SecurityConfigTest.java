@@ -29,6 +29,8 @@ import com.bridgelabz.labone.repository.DesignationRepository;
 import com.bridgelabz.labone.repository.SkillRepository;
 import com.bridgelabz.labone.repository.UserSkillRepository;
 import com.bridgelabz.labone.service.AppUserService;
+import com.bridgelabz.labone.service.AuditService;
+import com.bridgelabz.labone.service.CoeLabService;
 import com.bridgelabz.labone.service.DesignationService;
 import com.bridgelabz.labone.service.impl.AppUserServiceImpl;
 import java.time.Clock;
@@ -452,6 +454,16 @@ class SecurityConfigTest {
         @Bean
         CoeLabRepository coeLabRepository() {
             return mock(CoeLabRepository.class);
+        }
+
+        @Bean
+        CoeLabService coeLabService() {
+            return mock(CoeLabService.class);
+        }
+
+        @Bean
+        AuditService auditService() {
+            return mock(AuditService.class);
         }
 
         @Bean
