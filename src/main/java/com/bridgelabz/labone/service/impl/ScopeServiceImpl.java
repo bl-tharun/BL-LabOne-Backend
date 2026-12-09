@@ -13,16 +13,21 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 
@@ -32,6 +37,7 @@ public class ScopeServiceImpl implements ScopeService {
     private static final String STATUS_ACTIVE = "ACTIVE";
     private static final String GENERIC_ACCESS_DENIED = "You don't have access to LabOne";
     private static final String DESIGNATION_CEO = "CEO";
+    private static final String REQUEST_SCOPE_CACHE_PREFIX = "labone.scopeContext.";
 
     private static final String SCOPE_ORG = "ORG";
     private static final String SCOPE_ORG_BY_LOCATION = "ORG_BY_LOCATION";
@@ -71,33 +77,50 @@ public class ScopeServiceImpl implements ScopeService {
 
     @Override
     @Transactional(readOnly = true)
-    public Optional<ScopeContext> resolveCurrentScope() {
+    public ScopeContext currentScope() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !authentication.isAuthenticated()) {
-            return Optional.empty();
+        if (authentication == null || !authentication.isAuthenticated()
+                || !(authentication.getPrincipal() instanceof MeResponse me)) {
+            throw new BadCredentialsException(GENERIC_ACCESS_DENIED);
         }
-        if (authentication.getPrincipal() instanceof MeResponse me) {
-            return Optional.of(resolveForUser(me.id()));
+
+        RequestAttributes requestAttributes = RequestContextHolder.getRequestAttributes();
+        String cacheKey = REQUEST_SCOPE_CACHE_PREFIX + me.id();
+        if (requestAttributes != null) {
+            Object cached = requestAttributes.getAttribute(cacheKey, RequestAttributes.SCOPE_REQUEST);
+            if (cached instanceof ScopeContext scopeContext) {
+                return scopeContext;
+            }
         }
-        return Optional.empty();
+
+        ScopeContext resolved = resolveForUser(me.id());
+        if (requestAttributes != null) {
+            requestAttributes.setAttribute(cacheKey, resolved, RequestAttributes.SCOPE_REQUEST);
+        }
+        return resolved;
     }
 
     @Override
     @Transactional(readOnly = true)
     public ScopeContext resolveForUser(String userId) {
         if (userId == null || userId.isBlank()) {
-            throw new ResourceNotFoundException("User", userId);
+            throw new BadCredentialsException(GENERIC_ACCESS_DENIED);
         }
 
         AppUser caller = appUserRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("User", userId));
+                .orElseThrow(() -> new BadCredentialsException(GENERIC_ACCESS_DENIED));
 
         if (!STATUS_ACTIVE.equalsIgnoreCase(caller.getStatus())) {
             throw new DisabledException(GENERIC_ACCESS_DENIED);
         }
 
-        Designation designation = designationRepository.findById(caller.getDesignationCode())
-                .orElseThrow(() -> new ResourceNotFoundException("Designation", caller.getDesignationCode()));
+        String designationCode = caller.getDesignationCode();
+        if (designationCode == null || designationCode.isBlank()) {
+            throw new BadCredentialsException(GENERIC_ACCESS_DENIED);
+        }
+
+        Designation designation = designationRepository.findById(designationCode)
+                .orElseThrow(() -> new BadCredentialsException(GENERIC_ACCESS_DENIED));
 
         String scopeLevel = designation.getScopeLevel() != null ? designation.getScopeLevel() : SCOPE_OWN;
         short rank = designation.getRank() != null ? designation.getRank() : 0;
@@ -105,19 +128,34 @@ public class ScopeServiceImpl implements ScopeService {
                 ? Set.copyOf(designation.getPermissions())
                 : Set.of();
 
-        ReportingLine reportingLine = collectReportingLine(caller.getId());
-        Set<String> ledProjectIds = findLedProjectIds(caller.getId());
-
         boolean orgWide = isOrgWideScope(scopeLevel);
         Set<String> visibleUserIds;
+        Set<String> directReportIds = Set.of();
+        Set<String> ledProjectIds = Set.of();
+
         if (orgWide) {
             visibleUserIds = Set.of();
-        } else {
+        } else if (SCOPE_BELOW_CTO.equals(scopeLevel)) {
+            Set<String> visible = new HashSet<>();
+            visible.add(caller.getId());
+            List<String> lowerRankIds = appUserRepository.findUserIdsByDesignationRankLessThan(rank);
+            if (lowerRankIds != null) {
+                visible.addAll(lowerRankIds);
+            }
+            visibleUserIds = Set.copyOf(visible);
+        } else if (isReportingLineScope(scopeLevel)) {
+            ReportingLine reportingLine = collectReportingLine(caller.getId());
+            directReportIds = reportingLine.directReportIds();
+            if (SCOPE_TEAM_AND_LED_PROJECTS.equals(scopeLevel)) {
+                ledProjectIds = findLedProjectIds(caller.getId());
+            }
             visibleUserIds = resolveVisibleUserIds(
                     scopeLevel,
                     caller.getId(),
                     caller.getCoeLabId(),
                     reportingLine.allReportIds());
+        } else {
+            visibleUserIds = Set.of(caller.getId());
         }
 
         return new ScopeContext(
@@ -130,7 +168,7 @@ public class ScopeServiceImpl implements ScopeService {
                 caller.getCoeLabId(),
                 orgWide,
                 visibleUserIds,
-                reportingLine.directReportIds(),
+                directReportIds,
                 ledProjectIds
         );
     }
@@ -186,8 +224,13 @@ public class ScopeServiceImpl implements ScopeService {
 
     private boolean isOrgWideScope(String scopeLevel) {
         return SCOPE_ORG.equals(scopeLevel)
-                || SCOPE_ORG_BY_LOCATION.equals(scopeLevel)
-                || SCOPE_BELOW_CTO.equals(scopeLevel);
+                || SCOPE_ORG_BY_LOCATION.equals(scopeLevel);
+    }
+
+    private boolean isReportingLineScope(String scopeLevel) {
+        return SCOPE_COE_LAB_AND_REPORTING_LINE.equals(scopeLevel)
+                || SCOPE_REPORTING_LINE.equals(scopeLevel)
+                || SCOPE_TEAM_AND_LED_PROJECTS.equals(scopeLevel);
     }
 
     private Set<String> resolveVisibleUserIds(
@@ -219,6 +262,21 @@ public class ScopeServiceImpl implements ScopeService {
     }
 
     private ReportingLine collectReportingLine(String callerId) {
+        Map<String, List<String>> childrenByManager = new HashMap<>();
+        List<Object[]> rows = appUserRepository.findAllIdAndManagerId();
+        if (rows != null) {
+            for (Object[] row : rows) {
+                if (row == null || row.length < 2) {
+                    continue;
+                }
+                String id = row[0] instanceof String s ? s : null;
+                String managerId = row[1] instanceof String s ? s : null;
+                if (id != null && managerId != null) {
+                    childrenByManager.computeIfAbsent(managerId, k -> new ArrayList<>()).add(id);
+                }
+            }
+        }
+
         Set<String> visited = new HashSet<>();
         Set<String> directReports = new HashSet<>();
         Set<String> allReports = new HashSet<>();
@@ -229,13 +287,12 @@ public class ScopeServiceImpl implements ScopeService {
 
         while (!queue.isEmpty()) {
             String managerId = queue.poll();
-            List<AppUser> reports = appUserRepository.findByManagerId(managerId);
+            List<String> reports = childrenByManager.get(managerId);
             if (reports == null) {
                 continue;
             }
-            for (AppUser report : reports) {
-                String reportId = report.getId();
-                if (reportId != null && visited.add(reportId)) {
+            for (String reportId : reports) {
+                if (visited.add(reportId)) {
                     allReports.add(reportId);
                     if (callerId.equals(managerId)) {
                         directReports.add(reportId);

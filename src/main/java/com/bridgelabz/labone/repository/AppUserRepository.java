@@ -26,6 +26,16 @@ public interface AppUserRepository extends JpaRepository<AppUser, String> {
 
     List<AppUser> findByManagerId(String managerId);
 
+    @Query("SELECT u.id, u.managerId FROM AppUser u")
+    List<Object[]> findAllIdAndManagerId();
+
+    @Query("""
+            SELECT u.id FROM AppUser u
+            JOIN Designation d ON d.code = u.designationCode
+            WHERE d.rank < :rank
+            """)
+    List<String> findUserIdsByDesignationRankLessThan(@Param("rank") short rank);
+
     default Page<AppUser> findWithFilters(
             String q,
             String locationId,

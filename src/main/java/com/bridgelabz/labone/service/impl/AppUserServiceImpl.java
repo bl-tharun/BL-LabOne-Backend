@@ -31,7 +31,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -55,6 +54,7 @@ public class AppUserServiceImpl implements AppUserService {
     private static final String STATUS_ACTIVE = "ACTIVE";
     private static final String GENERIC_ACCESS_DENIED = "You don't have access to LabOne";
     private static final String PERMISSION_MANAGE_PEOPLE = "MANAGE_PEOPLE";
+    private static final String SCOPE_BELOW_CTO = "BELOW_CTO";
 
     private final AppUserRepository appUserRepository;
     private final DesignationRepository designationRepository;
@@ -84,25 +84,17 @@ public class AppUserServiceImpl implements AppUserService {
         this.scopeService = scopeService;
     }
 
-    public AppUserServiceImpl(AppUserRepository appUserRepository,
-                              DesignationRepository designationRepository,
-                              SkillRepository skillRepository,
-                              UserSkillRepository userSkillRepository,
-                              CoeLabRepository coeLabRepository,
-                              DesignationService designationService,
-                              Clock clock) {
-        this(appUserRepository, designationRepository, skillRepository, userSkillRepository,
-                coeLabRepository, designationService, clock, null);
-    }
-
     @Override
     @Transactional
     public AppUserResponse createAppUser(AppUserRequest request) {
-        Optional<ScopeContext> scopeOpt = currentScope();
-        if (scopeOpt.isPresent()) {
-            ScopeContext scope = scopeOpt.get();
-            assertManagePeople(scope);
-            assertCanActOnRank(scope, request.getDesignationCode());
+        ScopeContext scope = scopeService.currentScope();
+        requireManagePeoplePermission(scope);
+        requireActOnRank(scope, request.getDesignationCode());
+        if (!scope.orgWide()) {
+            requireCoELabWriteAccess(scope, request.getCoeLabId());
+            if (request.getManagerId() != null && !scopeService.canAccessUser(scope, request.getManagerId())) {
+                throw new ResourceNotFoundException("Manager", request.getManagerId());
+            }
         }
 
         if (appUserRepository.existsByEmail(normalizeEmail(request.getEmail()))) {
@@ -123,6 +115,8 @@ public class AppUserServiceImpl implements AppUserService {
     public Page<AppUserResponse> getAllAppUsers(String q, String locationId, String coeLabId,
                                                String designationCode, String status, String skill,
                                                Pageable pageable) {
+        ScopeContext scope = scopeService.currentScope();
+
         // The list uses @Query methods, where an unknown sort field surfaces from Hibernate as a 500.
         // Resolving it here throws PropertyReferenceException, which the handler turns into 400.
         // The resolved name is passed on because "Email" resolves here but Hibernate only knows "email".
@@ -138,9 +132,8 @@ public class AppUserServiceImpl implements AppUserService {
         String statusParam = (status == null || status.isBlank()) ? null : status;
         String skillParam = (skill == null || skill.isBlank()) ? null : skill;
 
-        Optional<ScopeContext> scopeOpt = currentScope();
-        boolean scoped = scopeOpt.isPresent() && !scopeOpt.get().orgWide();
-        Collection<String> visibleUserIds = scoped ? scopeOpt.get().visibleUserIds() : List.of("");
+        boolean scoped = !scope.orgWide();
+        Collection<String> visibleUserIds = scoped ? scope.visibleUserIds() : List.of("");
         if (scoped && visibleUserIds.isEmpty()) {
             return Page.empty(pageable);
         }
@@ -166,25 +159,27 @@ public class AppUserServiceImpl implements AppUserService {
 
     @Override
     public AppUserResponse getAppUserById(String id) {
-        currentScope().ifPresent(scope -> scopeService.assertCanAccessUser(scope, id));
+        ScopeContext scope = scopeService.currentScope();
+        scopeService.assertCanAccessUser(scope, id);
         return convertToResponse(findOrThrow(id), null);
     }
 
     @Override
     @Transactional
     public AppUserResponse updateAppUser(String id, AppUserRequest request) {
-        Optional<ScopeContext> scopeOpt = currentScope();
-        if (scopeOpt.isPresent()) {
-            ScopeContext scope = scopeOpt.get();
-            assertManagePeople(scope);
-            scopeService.assertCanAccessUser(scope, id);
-        }
+        ScopeContext scope = scopeService.currentScope();
+        scopeService.assertCanAccessUser(scope, id);
+        requireManagePeoplePermission(scope);
 
         AppUser appUser = findOrThrow(id);
-        if (scopeOpt.isPresent()) {
-            ScopeContext scope = scopeOpt.get();
-            assertCanActOnRank(scope, appUser.getDesignationCode());
-            assertCanActOnRank(scope, request.getDesignationCode());
+        requireActOnRank(scope, appUser.getDesignationCode());
+        requireActOnRank(scope, request.getDesignationCode());
+        if (!scope.orgWide()) {
+            requireCoELabWriteAccess(scope, appUser.getCoeLabId());
+            requireCoELabWriteAccess(scope, request.getCoeLabId());
+            if (request.getManagerId() != null && !scopeService.canAccessUser(scope, request.getManagerId())) {
+                throw new ResourceNotFoundException("Manager", request.getManagerId());
+            }
         }
         String normalizedEmail = normalizeEmail(request.getEmail());
 
@@ -221,17 +216,15 @@ public class AppUserServiceImpl implements AppUserService {
     @Override
     @Transactional
     public AppUserResponse updateStatus(String id, String status) {
-        Optional<ScopeContext> scopeOpt = currentScope();
-        if (scopeOpt.isPresent()) {
-            ScopeContext scope = scopeOpt.get();
-            assertManagePeople(scope);
-            scopeService.assertCanAccessUser(scope, id);
-        }
+        ScopeContext scope = scopeService.currentScope();
+        scopeService.assertCanAccessUser(scope, id);
+        requireManagePeoplePermission(scope);
 
         AppUser appUser = findOrThrow(id);
-        if (scopeOpt.isPresent()) {
-            assertCanActOnRank(scopeOpt.get(), appUser.getDesignationCode());
+        if (!scope.orgWide()) {
+            requireCoELabWriteAccess(scope, appUser.getCoeLabId());
         }
+        requireActOnRank(scope, appUser.getDesignationCode());
 
         if ("INACTIVE".equals(status) && appUserRepository.existsByManagerIdAndStatus(id, STATUS_ACTIVE)) {
             throw new ConflictException("Cannot deactivate: user has active direct reports");
@@ -244,8 +237,18 @@ public class AppUserServiceImpl implements AppUserService {
     @Override
     @Transactional
     public AppUserResponse updateSkills(String id, List<UserSkillRequest> skills) {
-        currentScope().ifPresent(scope -> scopeService.assertCanAccessUser(scope, id));
+        ScopeContext scope = scopeService.currentScope();
+        if (!scope.userId().equals(id)) {
+            scopeService.assertCanAccessUser(scope, id);
+            requireManagePeoplePermission(scope);
+        }
         AppUser appUser = findOrThrow(id);
+        if (!scope.userId().equals(id)) {
+            if (!scope.orgWide()) {
+                requireCoELabWriteAccess(scope, appUser.getCoeLabId());
+            }
+            requireActOnRank(scope, appUser.getDesignationCode());
+        }
 
         // Fix #1: reject duplicate skill names in one request
         Set<String> seen = new HashSet<>();
@@ -283,17 +286,15 @@ public class AppUserServiceImpl implements AppUserService {
     @Override
     @Transactional
     public void deleteAppUser(String id) {
-        Optional<ScopeContext> scopeOpt = currentScope();
-        if (scopeOpt.isPresent()) {
-            ScopeContext scope = scopeOpt.get();
-            assertManagePeople(scope);
-            scopeService.assertCanAccessUser(scope, id);
-        }
+        ScopeContext scope = scopeService.currentScope();
+        scopeService.assertCanAccessUser(scope, id);
+        requireManagePeoplePermission(scope);
 
         AppUser appUser = findOrThrow(id);
-        if (scopeOpt.isPresent()) {
-            assertCanActOnRank(scopeOpt.get(), appUser.getDesignationCode());
+        if (!scope.orgWide()) {
+            requireCoELabWriteAccess(scope, appUser.getCoeLabId());
         }
+        requireActOnRank(scope, appUser.getDesignationCode());
 
         if (!appUserRepository.findByManagerId(id).isEmpty()) {
             throw new ConflictException("Cannot delete: user has direct reports");
@@ -386,18 +387,23 @@ public class AppUserServiceImpl implements AppUserService {
         );
     }
 
-    private Optional<ScopeContext> currentScope() {
-        return scopeService != null ? scopeService.resolveCurrentScope() : Optional.empty();
-    }
-
-    private void assertManagePeople(ScopeContext scope) {
+    private void requireManagePeoplePermission(ScopeContext scope) {
         if (!scopeService.hasPermission(scope, PERMISSION_MANAGE_PEOPLE)) {
             throw new AccessDeniedException("Missing permission: " + PERMISSION_MANAGE_PEOPLE);
         }
     }
 
-    private void assertCanActOnRank(ScopeContext scope, String targetDesignationCode) {
-        if (!scopeService.canActOnRank(scope, targetDesignationCode)) {
+    private void requireCoELabWriteAccess(ScopeContext scope, String coeLabId) {
+        if (scope.orgWide() || SCOPE_BELOW_CTO.equals(scope.scopeLevel())) {
+            return;
+        }
+        if (scope.coeLabId() == null || !scope.coeLabId().equals(coeLabId)) {
+            throw new AccessDeniedException("Cannot manage users outside your CoE lab");
+        }
+    }
+
+    private void requireActOnRank(ScopeContext scope, String designationCode) {
+        if (!scopeService.canActOnRank(scope, designationCode)) {
             throw new BusinessRuleException("Cannot act on a user with equal or higher rank");
         }
     }

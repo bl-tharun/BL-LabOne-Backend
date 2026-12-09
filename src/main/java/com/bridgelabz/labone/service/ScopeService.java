@@ -1,7 +1,6 @@
 package com.bridgelabz.labone.service;
 
 import com.bridgelabz.labone.dto.response.ScopeContext;
-import java.util.Optional;
 
 /**
  * Resolves per-request user scope and enforces scope, permission, and seniority rules (AUTH-03, AUTH-04).
@@ -10,9 +9,12 @@ public interface ScopeService {
 
     /**
      * Resolves the current authenticated caller's scope from {@code SecurityContextHolder},
-     * or returns empty when no {@link com.bridgelabz.labone.dto.response.MeResponse} principal is present.
+     * caching it for the duration of the active HTTP request.
+     *
+     * @throws org.springframework.security.authentication.BadCredentialsException if no authenticated
+     *         {@link com.bridgelabz.labone.dto.response.MeResponse} principal is present
      */
-    Optional<ScopeContext> resolveCurrentScope();
+    ScopeContext currentScope();
 
     /**
      * Resolves the caller's scope fresh from the database for the current request.
