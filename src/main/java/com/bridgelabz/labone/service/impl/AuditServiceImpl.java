@@ -4,8 +4,8 @@ import com.bridgelabz.labone.config.RequestContext;
 import com.bridgelabz.labone.entity.AuditLog;
 import com.bridgelabz.labone.repository.AuditLogRepository;
 import com.bridgelabz.labone.service.AuditService;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -44,7 +44,7 @@ public class AuditServiceImpl implements AuditService {
         if (obj == null) return null;
         try {
             return objectMapper.writeValueAsString(obj);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             return "{\"error\":\"serialization_failed\"}";
         }
     }
