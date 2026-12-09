@@ -1,4 +1,3 @@
-
 package com.bridgelabz.labone.repository;
 
 import com.bridgelabz.labone.entity.AppUser;
@@ -11,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface AppUserRepository extends JpaRepository<AppUser, String> {
@@ -18,6 +18,8 @@ public interface AppUserRepository extends JpaRepository<AppUser, String> {
     boolean existsByEmail(String email);
 
     boolean existsByEmailAndIdNot(String email, String id);
+
+    Optional<AppUser> findByEmail(String email);
 
     boolean existsByManagerIdAndStatus(String managerId, String status);
 
