@@ -11,7 +11,6 @@ import java.util.List;
 @Entity
 @Table(name = "designation")
 public class Designation {
-
     @Id
     @Column(name = "code", length = 40, nullable = false)
     private String code;
@@ -63,7 +62,6 @@ public class Designation {
     public void setCode(String code) {
         this.code = code;
     }
-
     public String getName() {
         return name;
     }
