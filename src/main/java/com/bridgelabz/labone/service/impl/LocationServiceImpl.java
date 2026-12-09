@@ -1,10 +1,10 @@
-
 package com.bridgelabz.labone.service.impl;
 
 import com.bridgelabz.labone.dto.request.LocationRequest;
 import com.bridgelabz.labone.dto.response.LocationResponse;
 import com.bridgelabz.labone.entity.Location;
 import com.bridgelabz.labone.repository.LocationRepository;
+import com.bridgelabz.labone.service.AuditService;
 import com.bridgelabz.labone.service.LocationService;
 
 import org.springframework.stereotype.Service;
@@ -20,9 +20,11 @@ import java.util.UUID;
 public class LocationServiceImpl implements LocationService {
 
     private final LocationRepository locationRepository;
+    private final AuditService auditService;
 
-    public LocationServiceImpl(LocationRepository locationRepository) {
+    public LocationServiceImpl(LocationRepository locationRepository, AuditService auditService) {
         this.locationRepository = locationRepository;
+        this.auditService = auditService;
     }
 
     @Override
@@ -45,9 +47,10 @@ public class LocationServiceImpl implements LocationService {
         location.setName(request.getName());
         location.setKind(request.getKind());
 
-        Location savedLocation = locationRepository.save(location);
-
-        return convertToResponse(savedLocation);
+        LocationResponse response = convertToResponse(locationRepository.save(location));
+        auditService.log("CREATE", "location", response.getId(), null,
+                "Location created: " + response.getCode(), null, response);
+        return response;
     }
 
     @Override
@@ -71,8 +74,7 @@ public class LocationServiceImpl implements LocationService {
     }
 
     @Override
-    public LocationResponse updateLocation(String id,
-                                           LocationRequest request) {
+    public LocationResponse updateLocation(String id, LocationRequest request) {
 
         Location location = locationRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(
@@ -92,13 +94,16 @@ public class LocationServiceImpl implements LocationService {
                     HttpStatus.CONFLICT, "Location name already exists");
         }
 
+        LocationResponse before = convertToResponse(location);
+
         location.setCode(request.getCode());
         location.setName(request.getName());
         location.setKind(request.getKind());
 
-        Location updatedLocation = locationRepository.save(location);
-
-        return convertToResponse(updatedLocation);
+        LocationResponse after = convertToResponse(locationRepository.save(location));
+        auditService.log("UPDATE", "location", id, null,
+                "Location updated: " + after.getCode(), before, after);
+        return after;
     }
 
     @Override
@@ -109,7 +114,10 @@ public class LocationServiceImpl implements LocationService {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Location not found"));
 
+        LocationResponse before = convertToResponse(location);
         locationRepository.delete(location);
+        auditService.log("DELETE", "location", id, null,
+                "Location deleted: " + location.getCode(), before, null);
     }
 
     private LocationResponse convertToResponse(Location location) {

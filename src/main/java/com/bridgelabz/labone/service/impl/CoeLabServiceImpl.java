@@ -1,4 +1,3 @@
-
 package com.bridgelabz.labone.service.impl;
 
 import com.bridgelabz.labone.dto.request.CoeLabRequest;
@@ -11,6 +10,7 @@ import com.bridgelabz.labone.repository.CoeLabRepository;
 import com.bridgelabz.labone.repository.LocationRepository;
 import com.bridgelabz.labone.repository.AppUserRepository;
 
+import com.bridgelabz.labone.service.AuditService;
 import com.bridgelabz.labone.service.CoeLabService;
 
 import org.springframework.stereotype.Service;
@@ -29,15 +29,18 @@ public class CoeLabServiceImpl implements CoeLabService {
     private final CoeLabRepository coeLabRepository;
     private final LocationRepository locationRepository;
     private final AppUserRepository appUserRepository;
+    private final AuditService auditService;
 
     public CoeLabServiceImpl(
             CoeLabRepository coeLabRepository,
             LocationRepository locationRepository,
-            AppUserRepository appUserRepository) {
+            AppUserRepository appUserRepository,
+            AuditService auditService) {
 
         this.coeLabRepository = coeLabRepository;
         this.locationRepository = locationRepository;
         this.appUserRepository = appUserRepository;
+        this.auditService = auditService;
     }
 
     @Override
@@ -78,9 +81,10 @@ public class CoeLabServiceImpl implements CoeLabService {
         coeLab.setLocation(location);
         coeLab.setHeadUser(headUser);
 
-        CoeLab savedCoeLab = coeLabRepository.save(coeLab);
-
-        return convertToResponse(savedCoeLab);
+        CoeLabResponse response = convertToResponse(coeLabRepository.save(coeLab));
+        auditService.log("CREATE", "coe_lab", response.getId(), null,
+                "CoeLab created: " + response.getCode(), null, response);
+        return response;
     }
 
     @Override
@@ -106,8 +110,7 @@ public class CoeLabServiceImpl implements CoeLabService {
     }
 
     @Override
-    public CoeLabResponse updateCoeLab(
-            String id, CoeLabRequest request) {
+    public CoeLabResponse updateCoeLab(String id, CoeLabRequest request) {
 
         CoeLab coeLab = coeLabRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(
@@ -143,15 +146,18 @@ public class CoeLabServiceImpl implements CoeLabService {
                             HttpStatus.NOT_FOUND, "Head user not found"));
         }
 
+        CoeLabResponse before = convertToResponse(coeLab);
+
         coeLab.setCode(request.getCode());
         coeLab.setName(request.getName());
         coeLab.setUniversity(request.getUniversity());
         coeLab.setLocation(location);
         coeLab.setHeadUser(headUser);
 
-        CoeLab updatedCoeLab = coeLabRepository.save(coeLab);
-
-        return convertToResponse(updatedCoeLab);
+        CoeLabResponse after = convertToResponse(coeLabRepository.save(coeLab));
+        auditService.log("UPDATE", "coe_lab", id, null,
+                "CoeLab updated: " + after.getCode(), before, after);
+        return after;
     }
 
     @Override
@@ -161,7 +167,16 @@ public class CoeLabServiceImpl implements CoeLabService {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "CoeLab not found"));
 
+        CoeLabResponse before = convertToResponse(coeLab);
         coeLabRepository.delete(coeLab);
+        auditService.log("DELETE", "coe_lab", id, null,
+                "CoeLab deleted: " + coeLab.getCode(), before, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isHeadOfAnyLab(String userId) {
+        return coeLabRepository.existsByHeadUserId(userId);
     }
 
     private CoeLabResponse convertToResponse(CoeLab coeLab) {

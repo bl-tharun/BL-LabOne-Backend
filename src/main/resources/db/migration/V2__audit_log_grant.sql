@@ -1,0 +1,9 @@
+-- AUD-01 (NFR-06): audit_log is append-only; the runtime DB user needs SELECT and INSERT only.
+-- The table was created in V1__baseline_schema.sql.
+--
+-- After creating a dedicated runtime user (separate from the migration/DBA user), run:
+--
+--   REVOKE UPDATE, DELETE ON <database>.audit_log FROM '<runtime_user>'@'%';
+--
+-- Until a dedicated runtime user exists, append-only is enforced at the application layer:
+-- AuditLogRepository only ever calls save() on new (id = null) entities → always an INSERT.
