@@ -2,6 +2,7 @@ package com.bridgelabz.labone.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
@@ -20,6 +21,7 @@ import com.bridgelabz.labone.controller.AuthController;
 import com.bridgelabz.labone.dto.request.AppUserRequest;
 import com.bridgelabz.labone.dto.response.AppUserResponse;
 import com.bridgelabz.labone.dto.response.DesignationResponse;
+import com.bridgelabz.labone.dto.response.ScopeContext;
 import com.bridgelabz.labone.entity.AppUser;
 import com.bridgelabz.labone.exception.GlobalExceptionHandler;
 import com.bridgelabz.labone.exception.ResourceNotFoundException;
@@ -32,6 +34,7 @@ import com.bridgelabz.labone.service.AppUserService;
 import com.bridgelabz.labone.service.AuditService;
 import com.bridgelabz.labone.service.CoeLabService;
 import com.bridgelabz.labone.service.DesignationService;
+import com.bridgelabz.labone.service.ScopeService;
 import com.bridgelabz.labone.service.impl.AppUserServiceImpl;
 import java.time.Clock;
 import java.time.Duration;
@@ -41,6 +44,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -110,6 +114,9 @@ class SecurityConfigTest {
     private AppUserService appUserService;
 
     @Autowired
+    private ScopeService scopeService;
+
+    @Autowired
     private JwtDecoder appJwtDecoder;
 
     @Autowired
@@ -122,7 +129,19 @@ class SecurityConfigTest {
 
     @BeforeEach
     void setUp() {
-        reset(appUserRepository, designationService, MOCK_GOOGLE_DECODER);
+        reset(appUserRepository, designationService, scopeService, MOCK_GOOGLE_DECODER);
+
+        ScopeContext ceoScope = new ScopeContext(
+                "ceo-uuid-001", "CEO", (short) 100, "ORG",
+                Set.of("MANAGE_LOCATIONS", "MANAGE_COE_LABS", "MANAGE_PEOPLE", "VIEW_AUDIT_LOG"),
+                null, null, true, Set.of(), Set.of(), Set.of());
+        when(scopeService.currentScope()).thenReturn(ceoScope);
+        when(scopeService.hasPermission(any(ScopeContext.class), anyString())).thenAnswer(inv -> {
+            ScopeContext s = inv.getArgument(0);
+            String perm = inv.getArgument(1);
+            return s != null && s.permissions().contains(perm);
+        });
+        when(scopeService.canActOnRank(any(ScopeContext.class), anyString())).thenReturn(true);
 
         this.mockMvc = MockMvcBuilders.webAppContextSetup(this.context)
                 .apply(springSecurity())
@@ -469,6 +488,11 @@ class SecurityConfigTest {
         @Bean
         DesignationService designationService() {
             return mock(DesignationService.class);
+        }
+
+        @Bean
+        ScopeService scopeService() {
+            return mock(ScopeService.class);
         }
 
         @Bean

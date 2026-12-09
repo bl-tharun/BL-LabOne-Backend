@@ -12,6 +12,7 @@ import com.bridgelabz.labone.dto.response.AppUserResponse;
 import com.bridgelabz.labone.dto.response.CoeLabResponse;
 import com.bridgelabz.labone.dto.response.LocationResponse;
 import com.bridgelabz.labone.dto.response.MeResponse;
+import com.bridgelabz.labone.entity.AppUser;
 import com.bridgelabz.labone.entity.AuditLog;
 import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.AuditLogRepository;
@@ -46,8 +47,17 @@ class AuditIntegrationTest extends IntegrationTest {
     @BeforeEach
     void signInActor() {
         suffix = UUID.randomUUID().toString().substring(0, 8);
-        actorId = appUserService.createAppUser(userRequest("audit.actor." + suffix + "@bridgelabz.com")).getId();
-        MeResponse actor = new MeResponse(actorId, "Audit Actor", "audit.actor@bridgelabz.com", null, null, "dashboard");
+        AppUser ceo = new AppUser();
+        ceo.setEmail("audit.actor." + suffix + "@bridgelabz.com");
+        ceo.setFullName("Audit Actor");
+        ceo.setDesignationCode("CEO");
+        ceo.setLocationId(BLR_LOCATION_ID);
+        ceo.setStatus("ACTIVE");
+        actorId = appUserRepository.save(ceo).getId();
+        MeResponse actor = new MeResponse(actorId, ceo.getFullName(), ceo.getEmail(),
+                new MeResponse.DesignationSummary("CEO", "CEO", (short) 100, false),
+                new MeResponse.ScopeSummary("ORG", "Organization-wide", BLR_LOCATION_ID, null),
+                "dashboard");
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(actor, null, List.of()));
     }
