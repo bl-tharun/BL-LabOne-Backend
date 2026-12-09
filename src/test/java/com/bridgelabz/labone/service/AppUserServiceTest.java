@@ -2,6 +2,9 @@ package com.bridgelabz.labone.service;
 
 import com.bridgelabz.labone.dto.request.AppUserRequest;
 import com.bridgelabz.labone.dto.request.UserSkillRequest;
+import com.bridgelabz.labone.dto.response.DesignationResponse;
+import com.bridgelabz.labone.dto.response.MeResponse;
+import com.bridgelabz.labone.dto.response.ScopeContext;
 import com.bridgelabz.labone.entity.AppUser;
 import com.bridgelabz.labone.entity.Designation;
 import com.bridgelabz.labone.entity.Skill;
@@ -23,12 +26,20 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.core.PropertyReferenceException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
 
+import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -42,6 +53,9 @@ class AppUserServiceTest {
     @Mock SkillRepository skillRepository;
     @Mock UserSkillRepository userSkillRepository;
     @Mock CoeLabRepository coeLabRepository;
+    @Mock DesignationService designationService;
+    @Mock Clock clock;
+    @Mock ScopeService scopeService;
 
     @InjectMocks AppUserServiceImpl service;
 
@@ -49,6 +63,7 @@ class AppUserServiceTest {
     private AppUser user;
     private Designation ceoDesig;
     private Designation seDesig;
+    private ScopeContext ceoScope;
 
     @BeforeEach
     void setUp() {
@@ -71,6 +86,32 @@ class AppUserServiceTest {
         user.setStatus("ACTIVE");
         user.setDesignationCode("SE");
         user.setManagerId("manager-id");
+
+        ceoScope = new ScopeContext(
+                "ceo-id", "CEO", (short) 100, "ORG",
+                Set.of("MANAGE_LOCATIONS", "MANAGE_COE_LABS", "MANAGE_PEOPLE", "VIEW_AUDIT_LOG"),
+                null, null, true, Set.of(), Set.of(), Set.of());
+
+        lenient().when(scopeService.currentScope()).thenReturn(ceoScope);
+        lenient().when(scopeService.hasPermission(any(ScopeContext.class), anyString())).thenAnswer(inv -> {
+            ScopeContext s = inv.getArgument(0);
+            String perm = inv.getArgument(1);
+            return s != null && s.permissions().contains(perm);
+        });
+        lenient().when(scopeService.canActOnRank(any(ScopeContext.class), anyString())).thenReturn(true);
+        lenient().when(scopeService.canAccessUser(any(ScopeContext.class), anyString())).thenAnswer(inv -> {
+            ScopeContext s = inv.getArgument(0);
+            String targetId = inv.getArgument(1);
+            return s != null && (s.orgWide() || s.visibleUserIds().contains(targetId));
+        });
+        lenient().doAnswer(inv -> {
+            ScopeContext s = inv.getArgument(0);
+            String targetId = inv.getArgument(1);
+            if (s == null || (!s.orgWide() && !s.visibleUserIds().contains(targetId))) {
+                throw new ResourceNotFoundException("User", targetId);
+            }
+            return null;
+        }).when(scopeService).assertCanAccessUser(any(ScopeContext.class), anyString());
     }
 
     // --- validateManager ---
@@ -241,7 +282,6 @@ class AppUserServiceTest {
         when(appUserRepository.findById("user-id")).thenReturn(Optional.of(user));
         when(userSkillRepository.findByUserId("user-id")).thenReturn(List.of(existingSkill));
         when(skillRepository.findByNameIgnoreCase("Java")).thenReturn(Optional.of(java));
-        when(userSkillRepository.saveAll(any())).thenReturn(List.of());
         when(skillRepository.findAllById(any())).thenReturn(List.of(java));
 
         service.updateSkills("user-id", List.of(skillRequest("Java", (short) 4)));
@@ -272,6 +312,215 @@ class AppUserServiceTest {
                 .isInstanceOf(PropertyReferenceException.class);
 
         verifyNoInteractions(appUserRepository);
+    }
+
+    // --- scope enforcement ---
+
+    @Test
+    void getAllAppUsers_scopedCaller_passesVisibleUserIds() {
+        ScopeContext scope = new ScopeContext(
+                "eng-lead-1", "ENG_LEAD", (short) 60, "REPORTING_LINE",
+                Set.of("MANAGE_PEOPLE"), null, null, false,
+                Set.of("eng-lead-1", "user-id"), Set.of("user-id"), Set.of());
+        when(scopeService.currentScope()).thenReturn(scope);
+        when(appUserRepository.findWithFilters(
+                isNull(), isNull(), isNull(), isNull(), isNull(),
+                eq(true), eq(Set.of("eng-lead-1", "user-id")), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(user)));
+        when(userSkillRepository.findByUserIdIn(List.of("user-id"))).thenReturn(List.of());
+
+        var page = service.getAllAppUsers(null, null, null, null, null, null, PageRequest.of(0, 25));
+
+        assertThat(page.getContent()).hasSize(1);
+        verify(appUserRepository).findWithFilters(
+                isNull(), isNull(), isNull(), isNull(), isNull(),
+                eq(true), eq(Set.of("eng-lead-1", "user-id")), any(Pageable.class));
+    }
+
+    @Test
+    void getAllAppUsers_emptyVisibleUserIds_returnsEmptyPageWithoutQuery() {
+        ScopeContext scope = new ScopeContext(
+                "se-1", "SE", (short) 20, "OWN",
+                Set.of(), null, null, false,
+                Set.of(), Set.of(), Set.of());
+        when(scopeService.currentScope()).thenReturn(scope);
+
+        var page = service.getAllAppUsers(null, null, null, null, null, null, PageRequest.of(0, 25));
+
+        assertThat(page.getContent()).isEmpty();
+        verifyNoInteractions(appUserRepository);
+    }
+
+    @Test
+    void getAppUserById_outOfScope_throws404() {
+        ScopeContext scope = new ScopeContext(
+                "se-1", "SE", (short) 20, "OWN",
+                Set.of(), null, null, false,
+                Set.of("se-1"), Set.of(), Set.of());
+        when(scopeService.currentScope()).thenReturn(scope);
+        doThrow(new ResourceNotFoundException("User", "other-id"))
+                .when(scopeService).assertCanAccessUser(scope, "other-id");
+
+        assertThatThrownBy(() -> service.getAppUserById("other-id"))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verifyNoInteractions(appUserRepository);
+    }
+
+    @Test
+    void createAppUser_missingManagePeople_throwsAccessDenied() {
+        ScopeContext scope = new ScopeContext(
+                "se-1", "SE", (short) 20, "OWN",
+                Set.of(), null, null, false,
+                Set.of("se-1"), Set.of(), Set.of());
+        when(scopeService.currentScope()).thenReturn(scope);
+        when(scopeService.hasPermission(scope, "MANAGE_PEOPLE")).thenReturn(false);
+
+        AppUserRequest req = buildRequest("SE", null);
+        assertThatThrownBy(() -> service.createAppUser(req))
+                .isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(appUserRepository);
+    }
+
+    @Test
+    void createAppUser_equalOrHigherRank_throwsBusinessRule() {
+        ScopeContext scope = new ScopeContext(
+                "eng-lead-1", "ENG_LEAD", (short) 60, "REPORTING_LINE",
+                Set.of("MANAGE_PEOPLE"), null, null, false,
+                Set.of("eng-lead-1"), Set.of(), Set.of());
+        when(scopeService.currentScope()).thenReturn(scope);
+        when(scopeService.hasPermission(scope, "MANAGE_PEOPLE")).thenReturn(true);
+        when(scopeService.canActOnRank(scope, "CTO")).thenReturn(false);
+
+        AppUserRequest req = buildRequest("CTO", null);
+        assertThatThrownBy(() -> service.createAppUser(req))
+                .isInstanceOf(BusinessRuleException.class);
+        verifyNoInteractions(appUserRepository);
+    }
+
+    @Test
+    void anyOperation_noScope_throwsBadCredentials401() {
+        when(scopeService.currentScope())
+                .thenThrow(new BadCredentialsException("You don't have access to LabOne"));
+
+        assertThatThrownBy(() -> service.getAppUserById("user-id"))
+                .isInstanceOf(BadCredentialsException.class)
+                .hasMessage("You don't have access to LabOne");
+    }
+
+    @Test
+    void createAppUser_coeHeadCreatingInOtherCoeLab_throwsAccessDenied() {
+        ScopeContext coeHeadScope = new ScopeContext(
+                "coe-1", "COE_HEAD", (short) 70, "COE_LAB_AND_REPORTING_LINE",
+                Set.of("MANAGE_PEOPLE"), "loc-1", "lab-java", false,
+                Set.of("coe-1"), Set.of(), Set.of());
+        when(scopeService.currentScope()).thenReturn(coeHeadScope);
+
+        AppUserRequest req = buildRequest("SE", null);
+        req.setCoeLabId("lab-python");
+
+        assertThatThrownBy(() -> service.createAppUser(req))
+                .isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
+    void updateAppUser_coeHeadMovingUserToOtherCoeLab_throwsAccessDenied() {
+        ScopeContext coeHeadScope = new ScopeContext(
+                "coe-1", "COE_HEAD", (short) 70, "COE_LAB_AND_REPORTING_LINE",
+                Set.of("MANAGE_PEOPLE"), "loc-1", "lab-java", false,
+                Set.of("coe-1", "user-id"), Set.of(), Set.of());
+        user.setCoeLabId("lab-java");
+        when(scopeService.currentScope()).thenReturn(coeHeadScope);
+        when(appUserRepository.findById("user-id")).thenReturn(Optional.of(user));
+
+        AppUserRequest req = buildRequest("SE", null);
+        req.setEmail("user@bridgelabz.com");
+        req.setCoeLabId("lab-python");
+
+        assertThatThrownBy(() -> service.updateAppUser("user-id", req))
+                .isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
+    void updateStatus_coeHeadDeactivatingDirectReportInOtherCoeLab_throwsAccessDenied() {
+        ScopeContext coeHeadScope = new ScopeContext(
+                "coe-1", "COE_HEAD", (short) 70, "COE_LAB_AND_REPORTING_LINE",
+                Set.of("MANAGE_PEOPLE"), "loc-1", "lab-java", false,
+                Set.of("coe-1", "report-other-lab"), Set.of("report-other-lab"), Set.of());
+        AppUser crossLabReport = new AppUser();
+        crossLabReport.setId("report-other-lab");
+        crossLabReport.setStatus("ACTIVE");
+        crossLabReport.setDesignationCode("SE");
+        crossLabReport.setCoeLabId("lab-python");
+        crossLabReport.setManagerId("coe-1");
+
+        when(scopeService.currentScope()).thenReturn(coeHeadScope);
+        when(appUserRepository.findById("report-other-lab")).thenReturn(Optional.of(crossLabReport));
+
+        assertThatThrownBy(() -> service.updateStatus("report-other-lab", "INACTIVE"))
+                .isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
+    void getAppUserById_ctoAccessingCeo_throwsResourceNotFound404() {
+        ScopeContext ctoScope = new ScopeContext(
+                "cto-1", "CTO", (short) 90, "BELOW_CTO",
+                Set.of("MANAGE_PEOPLE"), "loc-1", null, false,
+                Set.of("cto-1", "user-id"), Set.of(), Set.of());
+        when(scopeService.currentScope()).thenReturn(ctoScope);
+
+        assertThatThrownBy(() -> service.getAppUserById("ceo-id"))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void updateSkills_moduleLeadEditingOtherUserSkills_throwsAccessDenied() {
+        ScopeContext modLeadScope = new ScopeContext(
+                "mod-1", "MODULE_LEAD", (short) 50, "TEAM_AND_LED_PROJECTS",
+                Set.of("ADD_TASKS", "ASSIGN_TASKS", "LOG_TIMESHEET", "APPROVE_TIMESHEETS"),
+                "loc-1", "lab-1", false,
+                Set.of("mod-1", "user-id"), Set.of("user-id"), Set.of("proj-1"));
+        when(scopeService.currentScope()).thenReturn(modLeadScope);
+
+        assertThatThrownBy(() -> service.updateSkills("user-id", List.of(skillRequest("Java", (short) 4))))
+                .isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
+    void updateSkills_moduleLeadEditingOwnSkills_succeeds() {
+        ScopeContext modLeadScope = new ScopeContext(
+                "mod-1", "MODULE_LEAD", (short) 50, "TEAM_AND_LED_PROJECTS",
+                Set.of("ADD_TASKS", "ASSIGN_TASKS", "LOG_TIMESHEET", "APPROVE_TIMESHEETS"),
+                "loc-1", "lab-1", false,
+                Set.of("mod-1", "user-id"), Set.of("user-id"), Set.of("proj-1"));
+        AppUser modLead = new AppUser();
+        modLead.setId("mod-1");
+        modLead.setStatus("ACTIVE");
+        modLead.setDesignationCode("MODULE_LEAD");
+        modLead.setCoeLabId("lab-1");
+
+        Skill java = new Skill("Java");
+        java.setId((short) 1);
+
+        when(scopeService.currentScope()).thenReturn(modLeadScope);
+        when(appUserRepository.findById("mod-1")).thenReturn(Optional.of(modLead));
+        when(userSkillRepository.findByUserId("mod-1")).thenReturn(List.of());
+        when(skillRepository.findByNameIgnoreCase("Java")).thenReturn(Optional.of(java));
+
+        var response = service.updateSkills("mod-1", List.of(skillRequest("Java", (short) 4)));
+
+        assertThat(response.getId()).isEqualTo("mod-1");
+        verify(userSkillRepository).saveAll(any());
+    }
+
+    @Test
+    void getActiveUserProfile_usesDesignationScopeLevelWhenPresent() {
+        when(appUserRepository.findById("user-id")).thenReturn(Optional.of(user));
+        when(designationService.getDesignationByCode("SE"))
+                .thenReturn(new DesignationResponse("SE", "Software Engineer", (short) 20, "my_day", true, "OWN", List.of()));
+
+        MeResponse me = service.getActiveUserProfile("user-id");
+
+        assertThat(me.scope().level()).isEqualTo("OWN");
     }
 
     // --- helpers ---

@@ -49,7 +49,9 @@ public class DesignationServiceImpl implements DesignationService {
                 designation.getName(),
                 designation.getRank(),
                 designation.getHomeView(),
-                designation.getLogsTime()
+                designation.getLogsTime(),
+                designation.getScopeLevel(),
+                designation.getPermissions()
         );
     }
 }
