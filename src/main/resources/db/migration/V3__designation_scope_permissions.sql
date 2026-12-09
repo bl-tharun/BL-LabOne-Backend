@@ -84,6 +84,7 @@ UPDATE designation
 
 UPDATE designation
    SET scope_level = 'TEAM_AND_LED_PROJECTS',
+       logs_time = 1,
        permissions = JSON_ARRAY(
          'ADD_TASKS',
          'ASSIGN_TASKS',
@@ -103,6 +104,8 @@ UPDATE designation
          'VIEW_REPORTS'
        )
  WHERE code IN ('SSE', 'SE', 'ASE');
+
+UPDATE designation SET permissions = JSON_ARRAY() WHERE permissions IS NULL;
 
 ALTER TABLE designation
   MODIFY COLUMN permissions JSON NOT NULL;
