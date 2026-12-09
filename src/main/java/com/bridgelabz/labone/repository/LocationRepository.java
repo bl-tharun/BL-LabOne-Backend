@@ -16,11 +16,9 @@ public interface LocationRepository extends JpaRepository<Location, String> {
 
     boolean existsByName(String name);
 
-    boolean existsByCodeIgnoreCase(String code);
+    boolean existsByCodeAndIdNot(String code, String id);
 
     boolean existsByNameIgnoreCase(String name);
-
-    boolean existsByCodeIgnoreCaseAndIdNot(String code, String id);
 
     boolean existsByNameIgnoreCaseAndIdNot(String name, String id);
 
