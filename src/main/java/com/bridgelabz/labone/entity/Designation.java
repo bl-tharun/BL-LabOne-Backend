@@ -7,10 +7,12 @@ import org.hibernate.type.SqlTypes;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @Entity
 @Table(name = "designation")
 public class Designation {
+
     @Id
     @Column(name = "code", length = 40, nullable = false)
     private String code;
@@ -40,19 +42,21 @@ public class Designation {
 
     public Designation(String code, String name, Short rank,
                        String homeView, Boolean logsTime) {
-        this(code, name, rank, homeView, logsTime, "OWN", new ArrayList<>());
-    }
-
-    public Designation(String code, String name, Short rank,
-                       String homeView, Boolean logsTime,
-                       String scopeLevel, List<String> permissions) {
         this.code = code;
         this.name = name;
         this.rank = rank;
         this.homeView = homeView;
         this.logsTime = logsTime;
-        this.scopeLevel = scopeLevel != null ? scopeLevel : "OWN";
-        this.permissions = permissions != null ? new ArrayList<>(permissions) : new ArrayList<>();
+    }
+
+    public Designation(String code, String name, Short rank, String homeView, Boolean logsTime, String scopeLevel, List<String> permissions) {
+        this.code = code;
+        this.name = name;
+        this.rank = rank;
+        this.homeView = homeView;
+        this.logsTime = logsTime;
+        this.scopeLevel = scopeLevel;
+        this.permissions = permissions;
     }
 
     public String getCode() {
@@ -93,7 +97,6 @@ public class Designation {
     public void setLogsTime(Boolean logsTime) {
         this.logsTime = logsTime;
     }
-
     public String getScopeLevel() {
         return scopeLevel;
     }
@@ -108,5 +111,16 @@ public class Designation {
 
     public void setPermissions(List<String> permissions) {
         this.permissions = permissions != null ? permissions : new ArrayList<>();
+    }
+
+    @Transient
+    public Boolean getRequiresManager() {
+        if (code == null) {
+            return Boolean.TRUE;
+        }
+        return switch (code.toUpperCase(Locale.ROOT)) {
+            case "CEO", "COO", "CTO" -> Boolean.FALSE;
+            default -> Boolean.TRUE;
+        };
     }
 }
