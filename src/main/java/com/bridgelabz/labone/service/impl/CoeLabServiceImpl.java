@@ -16,6 +16,7 @@ import com.bridgelabz.labone.repository.LocationRepository;
 import com.bridgelabz.labone.service.CoeLabService;
 
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -115,13 +116,15 @@ public class CoeLabServiceImpl implements CoeLabService {
         Location location = locationRepository.findById(locationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Location", locationId));
 
-        AppUser headUser = resolveHeadUser(headUserId, id);
+        String currentHeadUserId = coeLab.getHeadUser() != null ? coeLab.getHeadUser().getId() : null;
+        if (!Objects.equals(currentHeadUserId, headUserId)) {
+            coeLab.setHeadUser(resolveHeadUser(headUserId, id));
+        }
 
         coeLab.setCode(code);
         coeLab.setName(name);
         coeLab.setUniversity(university);
         coeLab.setLocation(location);
-        coeLab.setHeadUser(headUser);
 
         CoeLab updatedCoeLab = coeLabRepository.save(coeLab);
         // TODO audit
