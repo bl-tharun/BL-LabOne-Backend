@@ -4,7 +4,7 @@ import com.bridgelabz.labone.config.RequestContext;
 import com.bridgelabz.labone.entity.AuditLog;
 import com.bridgelabz.labone.repository.AuditLogRepository;
 import com.bridgelabz.labone.service.impl.AuditServiceImpl;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
