@@ -2,7 +2,6 @@
 package com.bridgelabz.labone.dto.request;
 
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 public class CoeLabRequest {
@@ -20,16 +19,10 @@ public class CoeLabRequest {
     private String university;
 
     @NotBlank(message = "Location ID is required")
-    @Pattern(
-            regexp = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
-            message = "Location ID must be a valid UUID"
-    )
+    @Size(max = 36, message = "Location ID cannot exceed 36 characters")
     private String locationId;
 
-    @Pattern(
-            regexp = "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
-            message = "Head user ID must be a valid UUID"
-    )
+    @Size(max = 36, message = "Head user ID cannot exceed 36 characters")
     private String headUserId;
 
     public CoeLabRequest() {

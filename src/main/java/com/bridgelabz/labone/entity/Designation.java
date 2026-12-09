@@ -8,7 +8,6 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
-import java.util.Locale;
 
 @Entity
 @Table(name = "designation")
@@ -35,7 +34,7 @@ public class Designation {
     @NotBlank(message = "Home view is required")
     @Size(max = 80, message = "Home view cannot exceed 80 characters")
     @Pattern(
-            regexp = "^(executive-overview|operations|coe-labs|lab-overview|team-overview|my-day|my_day|dashboard)$",
+            regexp = "^(executive-overview|operations|coe-labs|lab-overview|team-overview|my-day|dashboard)$",
             message = "Invalid home view"
     )
     @Column(name = "home_view", length = 80, nullable = false)
@@ -95,17 +94,5 @@ public class Designation {
 
     public void setLogsTime(Boolean logsTime) {
         this.logsTime = logsTime;
-    }
-
-    @Transient
-    @NotNull(message = "requiresManager is required")
-    public Boolean getRequiresManager() {
-        if (code == null) {
-            return Boolean.TRUE;
-        }
-        return switch (code.toUpperCase(Locale.ROOT)) {
-            case "CEO", "COO", "CTO" -> Boolean.FALSE;
-            default -> Boolean.TRUE;
-        };
     }
 }

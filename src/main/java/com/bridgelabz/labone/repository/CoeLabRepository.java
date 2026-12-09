@@ -16,17 +16,17 @@ public interface CoeLabRepository extends JpaRepository<CoeLab, String> {
 
     boolean existsByName(String name);
 
-    boolean existsByCodeIgnoreCase(String code);
+    boolean existsByCodeAndIdNot(String code, String id);
 
     boolean existsByNameIgnoreCase(String name);
-
-    boolean existsByCodeIgnoreCaseAndIdNot(String code, String id);
 
     boolean existsByNameIgnoreCaseAndIdNot(String name, String id);
 
     boolean existsByLocation_Id(String locationId);
 
     boolean existsByHeadUserId(String userId);
+
+    boolean existsByHeadUserIdAndIdNot(String userId, String id);
 
     @Query(value = "SELECT COUNT(*) FROM project WHERE coe_lab_id = :coeLabId", nativeQuery = true)
     long countProjectsByCoeLabId(@Param("coeLabId") String coeLabId);
