@@ -208,9 +208,9 @@ public class CoeLabServiceImpl implements CoeLabService {
         if (!AppConstants.ROLE_COE_HEAD.equalsIgnoreCase(headUser.getDesignationCode())) {
             throw new BusinessRuleException("Head user must have the COE_HEAD designation");
         }
-        boolean alreadyHeadsAnotherLab = currentCoeLabId == null
+        boolean alreadyHeadsAnotherLab = (headUser.getCoeLabId() == null)
                 ? coeLabRepository.existsByHeadUserId(headUserId)
-                : coeLabRepository.existsByHeadUserIdAndIdNot(headUserId, currentCoeLabId);
+                : coeLabRepository.existsByHeadUserIdAndIdNot(headUserId, headUser.getCoeLabId());
         if (alreadyHeadsAnotherLab) {
             throw new BusinessRuleException("User already heads another CoE lab");
         }

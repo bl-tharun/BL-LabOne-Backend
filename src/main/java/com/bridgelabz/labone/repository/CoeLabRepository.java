@@ -32,4 +32,6 @@ public interface CoeLabRepository extends JpaRepository<CoeLab, String> {
     long countProjectsByCoeLabId(@Param("coeLabId") String coeLabId);
 
     Page<CoeLab> findByCodeContainingIgnoreCaseOrNameContainingIgnoreCase(String code, String name, Pageable pageable);
+
+    boolean existsByCodeIgnoreCaseAndIdNot(String code, String id);
 }
