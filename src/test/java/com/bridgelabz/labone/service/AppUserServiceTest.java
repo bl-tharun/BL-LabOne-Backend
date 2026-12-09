@@ -75,9 +75,7 @@ class AppUserServiceTest {
         user.setDesignationCode("SE");
         user.setManagerId("manager-id");
 
-        ceoScope = new ScopeContext(
-                "ceo-id", "CEO", (short) 100, "ORG",
-                Set.of("MANAGE_LOCATIONS", "MANAGE_COE_LABS", "MANAGE_PEOPLE", "VIEW_AUDIT_LOG"),
+        ceoScope = new ScopeContext("ceo-id", "CEO", (short) 100, "ORG", Set.of("MANAGE_PEOPLE"),
                 null, null, true, Set.of(), Set.of(), Set.of());
 
         lenient().when(scopeService.currentScope()).thenReturn(ceoScope);
