@@ -1,4 +1,3 @@
-
 package com.bridgelabz.labone.service.impl;
 
 import com.bridgelabz.labone.constant.AppConstants;
@@ -14,6 +13,8 @@ import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.CoeLabRepository;
 import com.bridgelabz.labone.repository.LocationRepository;
+import com.bridgelabz.labone.constant.AuditConstants;
+import com.bridgelabz.labone.service.AuditService;
 import com.bridgelabz.labone.service.CoeLabService;
 import com.bridgelabz.labone.service.ScopeService;
 
@@ -37,16 +38,19 @@ public class CoeLabServiceImpl implements CoeLabService {
     private final LocationRepository locationRepository;
     private final AppUserRepository appUserRepository;
     private final ScopeService scopeService;
+    private final AuditService auditService;
 
     public CoeLabServiceImpl(
             CoeLabRepository coeLabRepository,
             LocationRepository locationRepository,
             AppUserRepository appUserRepository,
-            ScopeService scopeService) {
+            ScopeService scopeService,
+            AuditService auditService) {
         this.coeLabRepository = coeLabRepository;
         this.locationRepository = locationRepository;
         this.appUserRepository = appUserRepository;
         this.scopeService = scopeService;
+        this.auditService = auditService;
     }
 
     @Override
@@ -78,8 +82,10 @@ public class CoeLabServiceImpl implements CoeLabService {
         coeLab.setLocation(location);
         coeLab.setHeadUser(headUser);
 
-        CoeLab savedCoeLab = coeLabRepository.save(coeLab);
-        return convertToResponse(savedCoeLab);
+        CoeLabResponse response = convertToResponse(coeLabRepository.save(coeLab));
+        auditService.log(AuditConstants.CREATE, AuditConstants.ENTITY_COE_LAB, response.getId(), null,
+                "CoeLab created: " + response.getCode(), null, response);
+        return response;
     }
 
     @Override
@@ -128,14 +134,18 @@ public class CoeLabServiceImpl implements CoeLabService {
                 ? coeLab.getHeadUser()
                 : resolveHeadUser(headUserId, id);
 
+        CoeLabResponse before = convertToResponse(coeLab);
+
         coeLab.setCode(code);
         coeLab.setName(name);
         coeLab.setUniversity(university);
         coeLab.setLocation(location);
         coeLab.setHeadUser(headUser);
 
-        CoeLab updatedCoeLab = coeLabRepository.save(coeLab);
-        return convertToResponse(updatedCoeLab);
+        CoeLabResponse after = convertToResponse(coeLabRepository.save(coeLab));
+        auditService.log(AuditConstants.UPDATE, AuditConstants.ENTITY_COE_LAB, id, null,
+                "CoeLab updated: " + after.getCode(), before, after);
+        return after;
     }
 
     @Override
@@ -156,7 +166,16 @@ public class CoeLabServiceImpl implements CoeLabService {
             throw new ConflictException("Cannot delete CoE lab: it is in use by users");
         }
 
+        CoeLabResponse before = convertToResponse(coeLab);
         coeLabRepository.delete(coeLab);
+        auditService.log(AuditConstants.DELETE, AuditConstants.ENTITY_COE_LAB, id, null,
+                "CoeLab deleted: " + coeLab.getCode(), before, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isHeadOfAnyLab(String userId) {
+        return coeLabRepository.existsByHeadUserId(userId);
     }
 
     private AppUser resolveHeadUser(String headUserId, String labId) {

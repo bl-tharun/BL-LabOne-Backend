@@ -8,18 +8,18 @@ import com.bridgelabz.labone.dto.response.MeResponse;
 import com.bridgelabz.labone.dto.response.ScopeContext;
 import com.bridgelabz.labone.dto.response.UserSkillResponse;
 import com.bridgelabz.labone.entity.AppUser;
-import com.bridgelabz.labone.entity.Designation;
 import com.bridgelabz.labone.entity.Skill;
 import com.bridgelabz.labone.entity.UserSkill;
 import com.bridgelabz.labone.exception.BusinessRuleException;
 import com.bridgelabz.labone.exception.ConflictException;
 import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.AppUserRepository;
-import com.bridgelabz.labone.repository.CoeLabRepository;
-import com.bridgelabz.labone.repository.DesignationRepository;
 import com.bridgelabz.labone.repository.SkillRepository;
 import com.bridgelabz.labone.repository.UserSkillRepository;
 import com.bridgelabz.labone.service.AppUserService;
+import com.bridgelabz.labone.constant.AuditConstants;
+import com.bridgelabz.labone.service.AuditService;
+import com.bridgelabz.labone.service.CoeLabService;
 import com.bridgelabz.labone.service.DesignationService;
 import com.bridgelabz.labone.service.ScopeService;
 
@@ -57,29 +57,29 @@ public class AppUserServiceImpl implements AppUserService {
     private static final String SCOPE_BELOW_CTO = "BELOW_CTO";
 
     private final AppUserRepository appUserRepository;
-    private final DesignationRepository designationRepository;
     private final SkillRepository skillRepository;
     private final UserSkillRepository userSkillRepository;
-    private final CoeLabRepository coeLabRepository;
     private final DesignationService designationService;
+    private final CoeLabService coeLabService;
+    private final AuditService auditService;
     private final Clock clock;
     private final ScopeService scopeService;
 
     @Autowired
     public AppUserServiceImpl(AppUserRepository appUserRepository,
-                              DesignationRepository designationRepository,
                               SkillRepository skillRepository,
                               UserSkillRepository userSkillRepository,
-                              CoeLabRepository coeLabRepository,
                               DesignationService designationService,
+                              CoeLabService coeLabService,
+                              AuditService auditService,
                               Clock clock,
                               ScopeService scopeService) {
         this.appUserRepository = appUserRepository;
-        this.designationRepository = designationRepository;
         this.skillRepository = skillRepository;
         this.userSkillRepository = userSkillRepository;
-        this.coeLabRepository = coeLabRepository;
         this.designationService = designationService;
+        this.coeLabService = coeLabService;
+        this.auditService = auditService;
         this.clock = clock;
         this.scopeService = scopeService;
     }
@@ -108,7 +108,10 @@ public class AppUserServiceImpl implements AppUserService {
             validateManager(request.getManagerId(), appUser.getDesignationCode(), null);
         }
 
-        return convertToResponse(appUserRepository.save(appUser), null);
+        AppUserResponse response = loadAndConvertToResponse(appUserRepository.save(appUser));
+        auditService.log(AuditConstants.CREATE, AuditConstants.ENTITY_APP_USER, response.getId(), response.getId(),
+                "User created: " + response.getEmail(), null, response);
+        return response;
     }
 
     @Override
@@ -142,7 +145,6 @@ public class AppUserServiceImpl implements AppUserService {
                 ? appUserRepository.findWithFiltersAndSkill(qParam, locationParam, coeParam, desgParam, statusParam, skillParam, scoped, visibleUserIds, pageable)
                 : appUserRepository.findWithFilters(qParam, locationParam, coeParam, desgParam, statusParam, scoped, visibleUserIds, pageable);
 
-        // Fix #3: load skills for the whole page in one query instead of per-user
         List<String> ids = page.getContent().stream().map(AppUser::getId).collect(Collectors.toList());
         Map<String, List<UserSkill>> skillsByUser = ids.isEmpty()
                 ? Map.of()
@@ -161,7 +163,7 @@ public class AppUserServiceImpl implements AppUserService {
     public AppUserResponse getAppUserById(String id) {
         ScopeContext scope = scopeService.currentScope();
         scopeService.assertCanAccessUser(scope, id);
-        return convertToResponse(findOrThrow(id), null);
+        return loadAndConvertToResponse(findOrThrow(id));
     }
 
     @Override
@@ -187,6 +189,7 @@ public class AppUserServiceImpl implements AppUserService {
             throw new ConflictException("Email already exists");
         }
 
+        AppUserResponse before = loadAndConvertToResponse(appUser);
         String oldDesignationCode = appUser.getDesignationCode();
         mapRequestToEntity(request, appUser);
 
@@ -194,23 +197,14 @@ public class AppUserServiceImpl implements AppUserService {
             validateManager(request.getManagerId(), appUser.getDesignationCode(), id);
         }
 
-        // Fix #4: if designation changed, ensure all direct reports still rank below new designation
         if (!appUser.getDesignationCode().equals(oldDesignationCode)) {
-            Designation newDesig = designationRepository.findById(appUser.getDesignationCode())
-                    .orElseThrow(() -> new BusinessRuleException("Designation not found: " + appUser.getDesignationCode()));
-            List<AppUser> directReports = appUserRepository.findByManagerId(id);
-            for (AppUser report : directReports) {
-                if (!STATUS_ACTIVE.equals(report.getStatus())) continue;
-                Designation reportDesig = designationRepository.findById(report.getDesignationCode()).orElse(null);
-                if (reportDesig != null && newDesig.getRank() <= reportDesig.getRank()) {
-                    throw new BusinessRuleException(
-                            "Cannot change designation: direct report " + report.getFullName()
-                            + " (" + report.getDesignationCode() + ") would rank at or above the new designation");
-                }
-            }
+            checkDemotionGuard(id, appUser.getDesignationCode());
         }
 
-        return convertToResponse(appUserRepository.save(appUser), null);
+        AppUserResponse after = loadAndConvertToResponse(appUserRepository.save(appUser));
+        auditService.log(AuditConstants.UPDATE, AuditConstants.ENTITY_APP_USER, id, id,
+                "User updated: " + after.getEmail(), before, after);
+        return after;
     }
 
     @Override
@@ -230,8 +224,12 @@ public class AppUserServiceImpl implements AppUserService {
             throw new ConflictException("Cannot deactivate: user has active direct reports");
         }
 
+        AppUserResponse before = loadAndConvertToResponse(appUser);
         appUser.setStatus(status);
-        return convertToResponse(appUserRepository.save(appUser), null);
+        AppUserResponse after = loadAndConvertToResponse(appUserRepository.save(appUser));
+        auditService.log(AuditConstants.UPDATE_STATUS, AuditConstants.ENTITY_APP_USER, id, id,
+                "Status changed from " + before.getStatus() + " to " + status, before, after);
+        return after;
     }
 
     @Override
@@ -250,7 +248,6 @@ public class AppUserServiceImpl implements AppUserService {
             requireActOnRank(scope, appUser.getDesignationCode());
         }
 
-        // Fix #1: reject duplicate skill names in one request
         Set<String> seen = new HashSet<>();
         for (UserSkillRequest req : skills) {
             if (!seen.add(req.getSkillName().toLowerCase(Locale.ROOT))) {
@@ -258,7 +255,7 @@ public class AppUserServiceImpl implements AppUserService {
             }
         }
 
-        // Fix #1: update existing rows in place, only delete skills removed from the list
+        AppUserResponse before = loadAndConvertToResponse(appUser);
         Map<Short, UserSkill> existingMap = userSkillRepository.findByUserId(id)
                 .stream().collect(Collectors.toMap(UserSkill::getSkillId, us -> us));
 
@@ -280,7 +277,10 @@ public class AppUserServiceImpl implements AppUserService {
         userSkillRepository.saveAll(toSave);
         userSkillRepository.flush();
 
-        return convertToResponse(appUser, null);
+        AppUserResponse after = loadAndConvertToResponse(appUser);
+        auditService.log(AuditConstants.UPDATE_SKILLS, AuditConstants.ENTITY_APP_USER, id, id,
+                "Skills updated for: " + appUser.getEmail(), before, after);
+        return after;
     }
 
     @Override
@@ -300,16 +300,47 @@ public class AppUserServiceImpl implements AppUserService {
             throw new ConflictException("Cannot delete: user has direct reports");
         }
 
-        // Fix #8: check FK references before delete
-        if (coeLabRepository.existsByHeadUserId(id)) {
+        if (coeLabService.isHeadOfAnyLab(id)) {
             throw new ConflictException("Cannot delete: user is set as a CoeLab head");
         }
         if (userSkillRepository.existsByVerifiedBy(id)) {
             throw new ConflictException("Cannot delete: user has verified skills for other users");
         }
 
+        AppUserResponse before = loadAndConvertToResponse(appUser);
         userSkillRepository.deleteByUserId(id);
         appUserRepository.delete(appUser);
+        auditService.log(AuditConstants.DELETE, AuditConstants.ENTITY_APP_USER, id, id,
+                "User deleted: " + appUser.getEmail(), before, null);
+    }
+
+    private void checkDemotionGuard(String userId, String newDesignationCode) {
+        List<AppUser> activeReports = appUserRepository.findByManagerId(userId).stream()
+                .filter(report -> STATUS_ACTIVE.equals(report.getStatus()))
+                .toList();
+        Set<String> codes = new HashSet<>();
+        codes.add(newDesignationCode);
+        activeReports.forEach(report -> codes.add(report.getDesignationCode()));
+        Map<String, Short> ranks = designationService.getRanksByCode(codes);
+
+        short newRank = requireRank(ranks, newDesignationCode);
+        for (AppUser report : activeReports) {
+            Short reportRank = ranks.get(report.getDesignationCode());
+            // A report with an unknown designation code has no rank to compare, so it cannot block the change.
+            if (reportRank != null && newRank <= reportRank) {
+                throw new BusinessRuleException(
+                        "Cannot change designation: direct report " + report.getFullName()
+                        + " (" + report.getDesignationCode() + ") would rank at or above the new designation");
+            }
+        }
+    }
+
+    private static short requireRank(Map<String, Short> ranks, String designationCode) {
+        Short rank = ranks.get(designationCode);
+        if (rank == null) {
+            throw new BusinessRuleException("Unknown designation: " + designationCode);
+        }
+        return rank;
     }
 
     @Override
@@ -339,8 +370,9 @@ public class AppUserServiceImpl implements AppUserService {
         }
 
         if (user.getGoogleSubject() == null) {
-            // TODO(BLO-20): emit an audit_log entry when google_subject is first bound (NFR-06).
             user.setGoogleSubject(googleSubject);
+            auditService.logAsActor(user.getId(), AuditConstants.GOOGLE_SUBJECT_BOUND, AuditConstants.ENTITY_APP_USER, user.getId(), user.getId(),
+                    "Google account first bound for: " + user.getEmail(), null, null);
         }
         user.setLastLoginAt(Instant.now(clock));
         AppUser savedUser = appUserRepository.save(user);
@@ -493,13 +525,14 @@ public class AppUserServiceImpl implements AppUserService {
             throw new BusinessRuleException("Manager must be ACTIVE");
         }
 
-        Designation userDesig = designationRepository.findById(userDesignationCode)
-                .orElseThrow(() -> new BusinessRuleException("Designation not found: " + userDesignationCode));
+        Set<String> codes = new HashSet<>();
+        codes.add(userDesignationCode);
+        codes.add(manager.getDesignationCode());
+        Map<String, Short> ranks = designationService.getRanksByCode(codes);
+        short userRank = requireRank(ranks, userDesignationCode);
+        short managerRank = requireRank(ranks, manager.getDesignationCode());
 
-        Designation managerDesig = designationRepository.findById(manager.getDesignationCode())
-                .orElseThrow(() -> new BusinessRuleException("Manager designation not found"));
-
-        if (managerDesig.getRank() <= userDesig.getRank()) {
+        if (managerRank <= userRank) {
             throw new BusinessRuleException("Manager must have a higher rank than the user");
         }
 
@@ -523,8 +556,8 @@ public class AppUserServiceImpl implements AppUserService {
         }
     }
 
-    // Used by GET /{id} — loads skills fresh from DB
-    private AppUserResponse convertToResponse(AppUser appUser, Object ignored) {
+    // Used by single-entity operations — loads skills fresh from DB
+    private AppUserResponse loadAndConvertToResponse(AppUser appUser) {
         List<UserSkill> userSkills = userSkillRepository.findByUserId(appUser.getId());
         Map<Short, Skill> skillMap = userSkills.isEmpty() ? Map.of()
                 : skillRepository.findAllById(userSkills.stream().map(UserSkill::getSkillId).collect(Collectors.toList()))

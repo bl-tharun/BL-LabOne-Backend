@@ -12,6 +12,10 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.Map;
+import java.util.stream.Collectors;
+
 @Service
 public class DesignationServiceImpl implements DesignationService {
 
@@ -37,6 +41,12 @@ public class DesignationServiceImpl implements DesignationService {
                 : designationRepository.findByCodeContainingIgnoreCaseOrNameContainingIgnoreCase(q.strip(), q.strip(), pageable);
 
         return page.map(this::convertToResponse);
+    }
+
+    @Override
+    public Map<String, Short> getRanksByCode(Collection<String> codes) {
+        return designationRepository.findAllById(codes).stream()
+                .collect(Collectors.toMap(Designation::getCode, Designation::getRank));
     }
 
     private DesignationResponse convertToResponse(Designation designation) {
