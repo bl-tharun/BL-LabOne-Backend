@@ -18,7 +18,9 @@
 - [ ] Rules that used to be DB triggers (see CLAUDE.md) are enforced and tested where this PR touches them
 - [ ] Unit tests on new services (≥ 70% lines); integration tests on Testcontainers TiDB where the DB is involved
 - [ ] OpenAPI annotations updated; errors are RFC 9457 problem JSON with the right status
-- [ ] Schema changes are a new Flyway migration (no applied migration edited)
+- [ ] Touched an entity (`entity/`: new entity, field, column name, type, length, nullability, unique, relation)? Added a new
+      `src/main/resources/db/migration/V<next>__description.sql` for it. Never edit an applied `V<n>` file and never change
+      the database by hand: the app starts with `ddl-auto: validate`, so an entity without its migration fails CI and deploys
 - [ ] No secrets, no real personal data in code, fixtures or logs
 - [ ] `DECISIONS.md` updated if a decision was made or changed
 - [ ] API contract change agreed with the frontend (if any)

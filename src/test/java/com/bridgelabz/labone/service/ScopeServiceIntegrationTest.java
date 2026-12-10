@@ -1,5 +1,7 @@
 package com.bridgelabz.labone.service;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -13,6 +15,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import org.springframework.test.web.servlet.MockMvc;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -29,7 +36,6 @@ import com.bridgelabz.labone.entity.Designation;
 import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.DesignationRepository;
-import com.bridgelabz.labone.security.AuthService;
 
 /**
  * Integration tests for {@link ScopeService} and V3 designation
@@ -69,10 +75,7 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
     }
 
     @Autowired
-    private AuthService authService;
-
-    @Autowired
-    private AppUserService appUserService;
+    private JwtEncoder appJwtEncoder;
 
     @Test
     void designationRepositoryLoadsScopeLevelAndPermissionsFromV3() {
@@ -212,7 +215,7 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
             AppUser cto = saveUser("http-cto-" + runTag + "@example.com", "HTTP CTO", "CTO", LOC_BLR, null, null, createdUserIds);
             AppUser se = saveUser("http-se-" + runTag + "@example.com", "HTTP SE", "SE", LOC_CHT, COE_CHT, null, createdUserIds);
 
-            String ctoToken = authService.refreshToken(appUserService.getActiveUserProfile(cto.getId())).token();
+            String ctoToken = bearerFor(cto.getId());
 
             mockMvc.perform(get(AppConstants.APP_USER_API + "/" + se.getId())
                     .header("Authorization", "Bearer " + ctoToken))
@@ -230,6 +233,14 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
                 jdbcTemplate.update("DELETE FROM app_user WHERE id IN (" + placeholders + ")", ids);
             }
         }
+    }
+
+    private String bearerFor(String userId) {
+        Instant now = Instant.now();
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .subject(userId).issuedAt(now).expiresAt(now.plus(Duration.ofHours(1))).build();
+        return appJwtEncoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+                .getTokenValue();
     }
 
     private void assertDesignationScope(String code, String expectedScopeLevel, List<String> expectedPermissions) {

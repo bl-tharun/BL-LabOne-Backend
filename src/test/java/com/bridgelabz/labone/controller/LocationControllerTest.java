@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.bridgelabz.labone.dto.response.LocationResponse;
+import com.bridgelabz.labone.exception.GlobalExceptionHandler;
 import com.bridgelabz.labone.service.LocationService;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -26,12 +27,15 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+
 /** API contract (D-39): plain bodies, no wrapper; lists paged and searchable. Same shape for every controller. */
 class LocationControllerTest {
 
     private final LocationService service = mock(LocationService.class);
 
     private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new LocationController(service))
+            .setControllerAdvice(new GlobalExceptionHandler())
             .setCustomArgumentResolvers(new PageableHandlerMethodArgumentResolver())
             .build();
 
@@ -74,6 +78,23 @@ class LocationControllerTest {
                         .content("{\"code\":\"SRM-CoE\",\"name\":\"Chennai\",\"kind\":\"COELAB\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value("loc-1"));
+    }
+
+    @Test
+    void createWithBlankCodeAndNameReturns400WithFieldErrors() throws Exception {
+        mvc.perform(post("/api/v1/locations").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\" \",\"name\":\"\",\"kind\":\"COELAB\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Validation failed"))
+                .andExpect(jsonPath("$.errors.length()").value(2));
+    }
+
+    @Test
+    void updateWithBlankCodeReturns400WithFieldErrors() throws Exception {
+        mvc.perform(put("/api/v1/locations/loc-1").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"\",\"name\":\"Chennai\",\"kind\":\"COELAB\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("code"));
     }
 
     @Test
