@@ -19,4 +19,6 @@ public interface CoeLabService {
     CoeLabResponse updateCoeLab(String id, CoeLabRequest request);
 
     void deleteCoeLab(String id);
+
+    boolean isHeadOfAnyLab(String userId);
 }

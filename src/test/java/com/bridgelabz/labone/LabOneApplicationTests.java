@@ -26,6 +26,6 @@ class LabOneApplicationTests extends IntegrationTest {
                 .satisfies(ceo -> assertThat(ceo.getRank()).isEqualTo((short) 100));
         assertThat(designations.count()).isEqualTo(10);
         assertThat(locations.count()).isEqualTo(5);
-        assertThat(coeLabs.findAll()).extracting("code").containsExactlyInAnyOrder("CHT-CoE", "SRM-CoE", "GLA-CoE");
+        assertThat(coeLabs.findAll()).extracting("code").containsExactlyInAnyOrder("CHT-COE", "SRM-COE", "GLA-COE");
     }
 }

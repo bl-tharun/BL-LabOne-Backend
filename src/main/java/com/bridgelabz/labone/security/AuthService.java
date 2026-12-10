@@ -2,10 +2,19 @@ package com.bridgelabz.labone.security;
 
 import com.bridgelabz.labone.dto.response.AuthTokenResponse;
 import com.bridgelabz.labone.dto.response.MeResponse;
+import com.bridgelabz.labone.entity.RefreshToken;
+import com.bridgelabz.labone.repository.RefreshTokenRepository;
 import com.bridgelabz.labone.service.AppUserService;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,9 +37,11 @@ import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Verifies Google Identity Services ID tokens and issues/refreshes short-lived HS256 LabOne JWTs (§6, AUTH-01/02).
+ * Verifies Google Identity Services ID tokens, issues HS256 LabOne JWTs with rotating refresh tokens, and revokes
+ * refresh tokens on logout (§6, AUTH-01/02).
  */
 @Service
 public class AuthService {
@@ -38,8 +49,11 @@ public class AuthService {
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private static final Set<String> GOOGLE_ISSUERS = Set.of("https://accounts.google.com", "accounts.google.com");
     private static final String GENERIC_ACCESS_DENIED = "You don't have access to LabOne";
+    private static final int REFRESH_TOKEN_BYTES = 32;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final AppUserService appUserService;
+    private final RefreshTokenRepository refreshTokenRepository;
     private final JwtEncoder appJwtEncoder;
     private final AuthProperties authProperties;
     private final Clock clock;
@@ -49,19 +63,23 @@ public class AuthService {
     @Autowired
     public AuthService(
             AppUserService appUserService,
+            RefreshTokenRepository refreshTokenRepository,
             JwtEncoder appJwtEncoder,
             AuthProperties authProperties,
             Clock clock) {
-        this(appUserService, appJwtEncoder, authProperties, clock, buildGoogleDecoder(authProperties));
+        this(appUserService, refreshTokenRepository, appJwtEncoder, authProperties, clock,
+                buildGoogleDecoder(authProperties));
     }
 
     AuthService(
             AppUserService appUserService,
+            RefreshTokenRepository refreshTokenRepository,
             JwtEncoder appJwtEncoder,
             AuthProperties authProperties,
             Clock clock,
             JwtDecoder googleIdTokenDecoder) {
         this.appUserService = appUserService;
+        this.refreshTokenRepository = refreshTokenRepository;
         this.appJwtEncoder = appJwtEncoder;
         this.authProperties = authProperties;
         this.clock = clock;
@@ -69,8 +87,10 @@ public class AuthService {
     }
 
     /**
-     * Verifies a Google ID token, enforces hosted domain & active provisioning, and mints an 8-hour LabOne JWT.
+     * Verifies a Google ID token, enforces hosted domain & active provisioning, and mints an 8-hour LabOne JWT
+     * plus a refresh token.
      */
+    @Transactional
     public AuthTokenResponse authenticateWithGoogle(String idToken) {
         if (idToken == null || idToken.isBlank()) {
             throw new BadCredentialsException(GENERIC_ACCESS_DENIED);
@@ -101,20 +121,53 @@ public class AuthService {
                 googleJwt.getClaimAsString("email"),
                 googleJwt.getSubject()
         );
-        return issueToken(userProfile.id());
+        return issueTokens(userProfile.id());
     }
 
     /**
-     * Re-issues a fresh 8-hour LabOne JWT for an already-authenticated active user (AUTH-02).
+     * Exchanges a valid refresh token for a new JWT and a new refresh token; the presented one is revoked (AUTH-02).
+     * A refresh token that was already revoked means it leaked or was replayed, so every active one the user has is
+     * revoked too.
      */
-    public AuthTokenResponse refreshToken(MeResponse userProfile) {
-        if (userProfile == null || userProfile.id() == null || userProfile.id().isBlank()) {
+    @Transactional(noRollbackFor = BadCredentialsException.class)
+    public AuthTokenResponse refresh(String refreshTokenValue) {
+        Instant now = Instant.now(clock);
+        RefreshToken current = findRefreshToken(refreshTokenValue)
+                .orElseThrow(() -> new BadCredentialsException(GENERIC_ACCESS_DENIED));
+
+        if (current.isRevoked()) {
+            log.warn("Revoked refresh token reused; revoking all refresh tokens for user id={}", current.getUserId());
+            refreshTokenRepository.revokeAllActiveForUser(current.getUserId(), now);
             throw new BadCredentialsException(GENERIC_ACCESS_DENIED);
         }
-        return issueToken(userProfile.id());
+        if (!current.getExpiresAt().isAfter(now)) {
+            throw new BadCredentialsException(GENERIC_ACCESS_DENIED);
+        }
+
+        // Throws a 401 for a deactivated or deleted user, so their refresh tokens stop working at once (AUTH-05).
+        appUserService.getActiveUserProfile(current.getUserId());
+
+        current.revoke(now);
+        return issueTokens(current.getUserId());
     }
 
-    private AuthTokenResponse issueToken(String userId) {
+    /**
+     * Revokes the given refresh token. Unknown or already revoked tokens are ignored, so logout always succeeds.
+     * The JWT itself stays valid until it expires; the client discards it.
+     */
+    @Transactional
+    public void logout(String refreshTokenValue) {
+        findRefreshToken(refreshTokenValue).ifPresent(token -> token.revoke(Instant.now(clock)));
+    }
+
+    private Optional<RefreshToken> findRefreshToken(String refreshTokenValue) {
+        if (refreshTokenValue == null || refreshTokenValue.isBlank()) {
+            return Optional.empty();
+        }
+        return refreshTokenRepository.findByTokenHash(sha256Hex(refreshTokenValue.strip()));
+    }
+
+    private AuthTokenResponse issueTokens(String userId) {
         Instant now = Instant.now(clock);
         Instant expiresAt = now.plus(authProperties.jwt().expiration());
         // Keep only sub, iat, and exp in the app token — no PII (email/name) inside the JWT payload.
@@ -125,7 +178,23 @@ public class AuthService {
                 .build();
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
         String tokenValue = appJwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
-        return new AuthTokenResponse(tokenValue, expiresAt);
+
+        byte[] randomBytes = new byte[REFRESH_TOKEN_BYTES];
+        SECURE_RANDOM.nextBytes(randomBytes);
+        String refreshTokenValue = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
+        Instant refreshExpiresAt = now.plus(authProperties.jwt().refreshExpiration());
+        refreshTokenRepository.save(new RefreshToken(userId, sha256Hex(refreshTokenValue), now, refreshExpiresAt));
+
+        return new AuthTokenResponse(tokenValue, expiresAt, refreshTokenValue, refreshExpiresAt);
+    }
+
+    static String sha256Hex(String value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 is not available", ex);
+        }
     }
 
     private static JwtDecoder buildGoogleDecoder(AuthProperties authProperties) {

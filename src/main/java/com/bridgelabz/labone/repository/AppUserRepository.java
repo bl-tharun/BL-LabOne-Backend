@@ -24,6 +24,10 @@ public interface AppUserRepository extends JpaRepository<AppUser, String> {
 
     boolean existsByManagerIdAndStatus(String managerId, String status);
 
+    boolean existsByLocationId(String locationId);
+
+    boolean existsByCoeLabId(String coeLabId);
+
     List<AppUser> findByManagerId(String managerId);
 
     @Query("SELECT u.id, u.managerId FROM AppUser u")
