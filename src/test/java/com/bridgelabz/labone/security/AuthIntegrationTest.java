@@ -9,19 +9,17 @@ import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.service.AppUserService;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
-
-import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -39,22 +37,7 @@ class AuthIntegrationTest extends IntegrationTest {
 
     @Test
     void createsMixedCaseUserAuthenticatesLowercaseAndRejectsDeactivatedUser() {
-        AppUser ceo = new AppUser();
-        ceo.setEmail("ceo-auth-it-" + UUID.randomUUID() + "@example.test");
-        ceo.setFullName("Auth IT CEO");
-        ceo.setDesignationCode("CEO");
-        ceo.setLocationId("e11d9569-f075-11f1-95c0-d6fb7ec8ddca");
-        ceo.setStatus("ACTIVE");
-        ceo = appUserRepository.save(ceo);
-
-        MeResponse ceoMe = new MeResponse(
-                ceo.getId(), ceo.getFullName(), ceo.getEmail(),
-                new MeResponse.DesignationSummary("CEO", "CEO", (short) 100, false),
-                new MeResponse.ScopeSummary("ORG", "Organization-wide", ceo.getLocationId(), null),
-                "dashboard");
-        SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(ceoMe, null, List.of()));
-
+        String ceoId = authenticateAsCeo();
         String createdId = null;
         try {
             AppUserRequest request = new AppUserRequest();
@@ -88,22 +71,23 @@ class AuthIntegrationTest extends IntegrationTest {
             if (createdId != null) {
                 appUserRepository.deleteById(createdId);
             }
-            appUserRepository.deleteById(ceo.getId());
+            appUserRepository.deleteById(ceoId);
         }
-
-
     }
 
     @Test
     void concurrentFirstLoginCannotBindDifferentGoogleSubjects() throws Exception {
-        AppUserRequest request = new AppUserRequest();
-        request.setEmail("Concurrent.Auth@BridgeLabz.com");
-        request.setFullName("Concurrent Auth User");
-        request.setDesignationCode("SE");
-        AppUserResponse created = appUserService.createAppUser(request);
-
+        String ceoId = authenticateAsCeo();
+        String createdId = null;
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
+            AppUserRequest request = new AppUserRequest();
+            request.setEmail("Concurrent.Auth@BridgeLabz.com");
+            request.setFullName("Concurrent Auth User");
+            request.setDesignationCode("SE");
+            AppUserResponse created = appUserService.createAppUser(request);
+            createdId = created.getId();
+
             CountDownLatch readyLatch = new CountDownLatch(2);
             CountDownLatch startLatch = new CountDownLatch(1);
 
@@ -134,8 +118,31 @@ class AuthIntegrationTest extends IntegrationTest {
             assertThat(persisted.getGoogleSubject()).isEqualTo(successes.get(0).subject());
         } finally {
             executor.shutdownNow();
-            appUserRepository.deleteById(created.getId());
+            SecurityContextHolder.clearContext();
+            if (createdId != null) {
+                appUserRepository.deleteById(createdId);
+            }
+            appUserRepository.deleteById(ceoId);
         }
+    }
+
+    private String authenticateAsCeo() {
+        AppUser ceo = new AppUser();
+        ceo.setEmail("ceo-auth-it-" + UUID.randomUUID() + "@example.test");
+        ceo.setFullName("Auth IT CEO");
+        ceo.setDesignationCode("CEO");
+        ceo.setLocationId("e11d9569-f075-11f1-95c0-d6fb7ec8ddca");
+        ceo.setStatus("ACTIVE");
+        ceo = appUserRepository.save(ceo);
+
+        MeResponse ceoMe = new MeResponse(
+                ceo.getId(), ceo.getFullName(), ceo.getEmail(),
+                new MeResponse.DesignationSummary("CEO", "CEO", (short) 100, false),
+                new MeResponse.ScopeSummary("ORG", "Organization-wide", ceo.getLocationId(), null),
+                "dashboard");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(ceoMe, null, List.of()));
+        return ceo.getId();
     }
 
     private AttemptResult attemptGoogleLogin(
