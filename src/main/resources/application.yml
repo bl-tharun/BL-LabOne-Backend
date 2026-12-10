@@ -39,6 +39,7 @@ app:
       # Minimum 32-byte HS256 secret; staging and prod get this from Render environment variables.
       secret: ${JWT_SECRET}
       expiration: 8h       # 8-hour app JWT (AUTH-02, D-11)
+      refresh-expiration: 7d   # refresh token; rotated on every refresh, revoked on logout (D-46)
   cors:
     # Comma-separated frontend origins; staging and prod get this from Render environment variables.
     allowed-origins: ${CORS_ALLOWED_ORIGINS}

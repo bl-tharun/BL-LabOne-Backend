@@ -16,6 +16,20 @@ public final class AppConstants {
     public static final String LOCATION_API = API + "/locations";
     public static final String COE_LAB_API = API + "/coe-labs";
 
+    // Designation / Role Codes
+    public static final String ROLE_CEO = "CEO";
+    public static final String ROLE_COO = "COO";
+    public static final String ROLE_CTO = "CTO";
+    public static final String ROLE_COE_HEAD = "COE_HEAD";
+
+    // Role-based @PreAuthorize expressions
+    // TODO: use designation permission (BLO-10)
+    public static final String HAS_ROLE_LOCATION_ADMIN =
+            "hasAnyRole('" + ROLE_CEO + "', '" + ROLE_COO + "')";
+    // TODO: use designation permission (BLO-10)
+    public static final String HAS_ROLE_COE_LAB_ADMIN =
+            "hasAnyRole('" + ROLE_CEO + "', '" + ROLE_CTO + "')";
+
     /**
      * Dates are stored in UTC and shown in IST (NFR-10).
      */

@@ -23,11 +23,13 @@ import com.bridgelabz.labone.dto.response.AppUserResponse;
 import com.bridgelabz.labone.dto.response.DesignationResponse;
 import com.bridgelabz.labone.dto.response.ScopeContext;
 import com.bridgelabz.labone.entity.AppUser;
+import com.bridgelabz.labone.entity.RefreshToken;
 import com.bridgelabz.labone.exception.GlobalExceptionHandler;
 import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.CoeLabRepository;
 import com.bridgelabz.labone.repository.DesignationRepository;
+import com.bridgelabz.labone.repository.RefreshTokenRepository;
 import com.bridgelabz.labone.repository.SkillRepository;
 import com.bridgelabz.labone.repository.UserSkillRepository;
 import com.bridgelabz.labone.service.AppUserService;
@@ -41,6 +43,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -121,13 +124,38 @@ class SecurityConfigTest {
     private ObjectMapper objectMapper;
 
     private static final JwtDecoder MOCK_GOOGLE_DECODER = mock(JwtDecoder.class);
+    // In-memory refresh_token table so rotation and revocation are exercised for real.
+    private static final Map<String, RefreshToken> REFRESH_TOKENS = new ConcurrentHashMap<>();
+
+    @Autowired
+    private RefreshTokenRepository refreshTokenRepository;
 
     private MockMvc mockMvc;
     private AppUser activeEngineer;
 
     @BeforeEach
     void setUp() {
-        reset(appUserRepository, designationService, scopeService, MOCK_GOOGLE_DECODER);
+        reset(appUserRepository, designationService, scopeService, MOCK_GOOGLE_DECODER, refreshTokenRepository);
+        REFRESH_TOKENS.clear();
+        when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> {
+            RefreshToken token = inv.getArgument(0);
+            REFRESH_TOKENS.put(token.getTokenHash(), token);
+            return token;
+        });
+        when(refreshTokenRepository.findByTokenHash(anyString()))
+                .thenAnswer(inv -> Optional.ofNullable(REFRESH_TOKENS.get((String) inv.getArgument(0))));
+        when(refreshTokenRepository.revokeAllActiveForUser(anyString(), any(Instant.class))).thenAnswer(inv -> {
+            String userId = inv.getArgument(0);
+            Instant at = inv.getArgument(1);
+            int count = 0;
+            for (RefreshToken token : REFRESH_TOKENS.values()) {
+                if (token.getUserId().equals(userId) && !token.isRevoked()) {
+                    token.revoke(at);
+                    count++;
+                }
+            }
+            return count;
+        });
 
         ScopeContext ceoScope = new ScopeContext(
                 "ceo-uuid-001", "CEO", (short) 100, "ORG",
@@ -199,9 +227,16 @@ class SecurityConfigTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.token").isNotEmpty())
                 .andExpect(jsonPath("$.expiresAt").value(FIXED_NOW.plus(Duration.ofHours(8)).toString()))
+                .andExpect(jsonPath("$.refreshToken").isNotEmpty())
+                .andExpect(jsonPath("$.refreshExpiresAt").value(FIXED_NOW.plus(Duration.ofDays(7)).toString()))
                 .andReturn();
 
         assertThat(result.getResponse().getCookies()).isEmpty();
+        String refreshToken = objectMapper.readTree(result.getResponse().getContentAsString())
+                .get("refreshToken").asString();
+        // Only the hash is stored, never the token itself.
+        assertThat(REFRESH_TOKENS).containsOnlyKeys(AuthService.sha256Hex(refreshToken));
+        assertThat(REFRESH_TOKENS.values()).allMatch(t -> t.getUserId().equals("user-uuid-001"));
         assertThat(activeEngineer.getGoogleSubject()).isEqualTo("google-sub-001");
         assertThat(activeEngineer.getLastLoginAt()).isEqualTo(FIXED_NOW);
 
@@ -343,11 +378,14 @@ class SecurityConfigTest {
     }
 
     @Test
-    void refreshIssuesNewEightHourJwtAndRejectsDeactivatedUserWithoutCsrf() throws Exception {
-        String initialToken = signInSampleEngineer();
+    void refreshRotatesTokenWithoutBearerAndRejectsReuseExpiryAndDeactivatedUser() throws Exception {
+        String firstRefresh = signIn().get("refreshToken").asString();
 
+        // No Authorization header (the JWT may have expired); a stale bearer is ignored, not rejected.
         MvcResult refreshResult = mockMvc.perform(post(AppConstants.AUTH_API + "/refresh")
-                        .header("Authorization", "Bearer " + initialToken))
+                        .header("Authorization", "Bearer expired-or-garbage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(refreshBody(firstRefresh)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.token").isNotEmpty())
                 .andExpect(jsonPath("$.expiresAt").value(FIXED_NOW.plus(Duration.ofHours(8)).toString()))
@@ -356,13 +394,65 @@ class SecurityConfigTest {
         JsonNode refreshedJson = objectMapper.readTree(refreshResult.getResponse().getContentAsString());
         Jwt refreshedJwt = appJwtDecoder.decode(refreshedJson.get("token").asString());
         assertThat(refreshedJwt.getSubject()).isEqualTo("user-uuid-001");
+        String secondRefresh = refreshedJson.get("refreshToken").asString();
+        assertThat(secondRefresh).isNotEqualTo(firstRefresh);
 
+        // Reusing the rotated token fails and revokes the whole family, including the new token.
+        expectRefreshRejected(firstRefresh);
+        expectRefreshRejected(secondRefresh);
+
+        // Expired token.
+        String expiring = signIn().get("refreshToken").asString();
+        RefreshToken stored = REFRESH_TOKENS.get(AuthService.sha256Hex(expiring));
+        REFRESH_TOKENS.put(stored.getTokenHash(), new RefreshToken(
+                stored.getUserId(), stored.getTokenHash(), FIXED_NOW.minus(Duration.ofDays(8)), FIXED_NOW));
+        expectRefreshRejected(expiring);
+
+        // Deactivated user.
+        String active = signIn().get("refreshToken").asString();
         activeEngineer.setStatus("INACTIVE");
+        expectRefreshRejected(active);
+
+        // Unknown token and missing body field.
+        expectRefreshRejected("not-a-real-token");
         mockMvc.perform(post(AppConstants.AUTH_API + "/refresh")
-                        .header("Authorization", "Bearer " + initialToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void logoutRevokesRefreshTokenAndAlwaysReturns204() throws Exception {
+        String refreshToken = signIn().get("refreshToken").asString();
+
+        mockMvc.perform(post(AppConstants.AUTH_API + "/logout")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(refreshBody(refreshToken)))
+                .andExpect(status().isNoContent());
+        expectRefreshRejected(refreshToken);
+
+        // Repeat and unknown tokens are not errors, so a client can always sign out.
+        mockMvc.perform(post(AppConstants.AUTH_API + "/logout")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(refreshBody(refreshToken)))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(post(AppConstants.AUTH_API + "/logout")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(refreshBody("not-a-real-token")))
+                .andExpect(status().isNoContent());
+    }
+
+    private void expectRefreshRejected(String refreshToken) throws Exception {
+        mockMvc.perform(post(AppConstants.AUTH_API + "/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(refreshBody(refreshToken)))
                 .andExpect(status().isUnauthorized())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.detail").value("You don't have access to LabOne"));
+    }
+
+    private static String refreshBody(String refreshToken) {
+        return "{\"refreshToken\":\"" + refreshToken + "\"}";
     }
 
     @Test
@@ -400,6 +490,10 @@ class SecurityConfigTest {
     }
 
     private String signInSampleEngineer() throws Exception {
+        return signIn().get("token").asString();
+    }
+
+    private JsonNode signIn() throws Exception {
         when(MOCK_GOOGLE_DECODER.decode("valid-google-token"))
                 .thenReturn(googleJwt("google-sub-001", "sample.engineer@bridgelabz.com", true, "bridgelabz.com"));
         MvcResult result = mockMvc.perform(post(AppConstants.AUTH_API + "/google")
@@ -407,7 +501,7 @@ class SecurityConfigTest {
                         .content("{\"idToken\":\"valid-google-token\"}"))
                 .andExpect(status().isOk())
                 .andReturn();
-        return objectMapper.readTree(result.getResponse().getContentAsString()).get("token").asString();
+        return objectMapper.readTree(result.getResponse().getContentAsString());
     }
 
     private static Jwt googleJwt(String subject, String email, boolean verified, String hostedDomain) {
@@ -484,13 +578,20 @@ class SecurityConfigTest {
         }
 
         @Bean
+        RefreshTokenRepository refreshTokenRepository() {
+            return mock(RefreshTokenRepository.class);
+        }
+
+        @Bean
         @Primary
         AuthService authService(
                 AppUserService appUserService,
+                RefreshTokenRepository refreshTokenRepository,
                 JwtEncoder appJwtEncoder,
                 AuthProperties authProperties,
                 Clock testClock) {
-            return new AuthService(appUserService, appJwtEncoder, authProperties, testClock, MOCK_GOOGLE_DECODER);
+            return new AuthService(appUserService, refreshTokenRepository, appJwtEncoder, authProperties, testClock,
+                    MOCK_GOOGLE_DECODER);
         }
     }
 
