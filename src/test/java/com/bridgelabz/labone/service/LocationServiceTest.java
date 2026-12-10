@@ -31,6 +31,8 @@ class LocationServiceTest {
     CoeLabRepository coeLabRepository;
     @Mock
     AppUserRepository appUserRepository;
+    @Mock
+    AuditService auditService;
     @InjectMocks
     LocationServiceImpl service;
     @Test

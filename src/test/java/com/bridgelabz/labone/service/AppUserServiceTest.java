@@ -6,15 +6,12 @@ import com.bridgelabz.labone.dto.response.DesignationResponse;
 import com.bridgelabz.labone.dto.response.MeResponse;
 import com.bridgelabz.labone.dto.response.ScopeContext;
 import com.bridgelabz.labone.entity.AppUser;
-import com.bridgelabz.labone.entity.Designation;
 import com.bridgelabz.labone.entity.Skill;
 import com.bridgelabz.labone.entity.UserSkill;
 import com.bridgelabz.labone.exception.BusinessRuleException;
 import com.bridgelabz.labone.exception.ConflictException;
 import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.AppUserRepository;
-import com.bridgelabz.labone.repository.CoeLabRepository;
-import com.bridgelabz.labone.repository.DesignationRepository;
 import com.bridgelabz.labone.repository.SkillRepository;
 import com.bridgelabz.labone.repository.UserSkillRepository;
 import com.bridgelabz.labone.service.impl.AppUserServiceImpl;
@@ -36,24 +33,25 @@ import org.springframework.security.authentication.BadCredentialsException;
 
 import java.time.Clock;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
-import static org.mockito.Mockito.never;
 
 @ExtendWith(MockitoExtension.class)
 class AppUserServiceTest {
 
     @Mock AppUserRepository appUserRepository;
-    @Mock DesignationRepository designationRepository;
     @Mock SkillRepository skillRepository;
     @Mock UserSkillRepository userSkillRepository;
-    @Mock CoeLabRepository coeLabRepository;
     @Mock DesignationService designationService;
+    @Mock CoeLabService coeLabService;
+    @Mock AuditService auditService;
     @Mock Clock clock;
     @Mock ScopeService scopeService;
 
@@ -61,20 +59,10 @@ class AppUserServiceTest {
 
     private AppUser manager;
     private AppUser user;
-    private Designation ceoDesig;
-    private Designation seDesig;
     private ScopeContext ceoScope;
 
     @BeforeEach
     void setUp() {
-        ceoDesig = new Designation();
-        ceoDesig.setCode("CEO");
-        ceoDesig.setRank((short) 100);
-
-        seDesig = new Designation();
-        seDesig.setCode("SE");
-        seDesig.setRank((short) 20);
-
         manager = new AppUser();
         manager.setId("manager-id");
         manager.setStatus("ACTIVE");
@@ -87,9 +75,7 @@ class AppUserServiceTest {
         user.setDesignationCode("SE");
         user.setManagerId("manager-id");
 
-        ceoScope = new ScopeContext(
-                "ceo-id", "CEO", (short) 100, "ORG",
-                Set.of("MANAGE_LOCATIONS", "MANAGE_COE_LABS", "MANAGE_PEOPLE", "VIEW_AUDIT_LOG"),
+        ceoScope = new ScopeContext("ceo-id", "CEO", (short) 100, "ORG", Set.of("MANAGE_PEOPLE"),
                 null, null, true, Set.of(), Set.of(), Set.of());
 
         lenient().when(scopeService.currentScope()).thenReturn(ceoScope);
@@ -140,7 +126,6 @@ class AppUserServiceTest {
 
     @Test
     void createUser_managerSameRank_throwsBusinessRule() {
-        // CEO (100) trying to manage another CEO (100) — equal rank, should fail
         AppUser ceoManager = new AppUser();
         ceoManager.setId("ceo2-id");
         ceoManager.setStatus("ACTIVE");
@@ -148,7 +133,7 @@ class AppUserServiceTest {
 
         when(appUserRepository.existsByEmail(any())).thenReturn(false);
         when(appUserRepository.findById("ceo2-id")).thenReturn(Optional.of(ceoManager));
-        when(designationRepository.findById("CEO")).thenReturn(Optional.of(ceoDesig));
+        when(designationService.getRanksByCode(any())).thenReturn(Map.of("CEO", (short) 100));
 
         AppUserRequest req = buildRequest("CEO", "ceo2-id");
         assertThatThrownBy(() -> service.createAppUser(req))
@@ -160,7 +145,6 @@ class AppUserServiceTest {
 
     @Test
     void updateUser_reportingLoop_throwsBusinessRule() {
-        // A → B → A would be a loop; user A tries to set manager = B, but B already reports to A
         AppUser userA = new AppUser();
         userA.setId("a");
         userA.setStatus("ACTIVE");
@@ -170,20 +154,124 @@ class AppUserServiceTest {
         AppUser userB = new AppUser();
         userB.setId("b");
         userB.setStatus("ACTIVE");
-        userB.setDesignationCode("CEO"); // higher rank
-        userB.setManagerId("a"); // B reports to A
+        userB.setDesignationCode("CEO");
+        userB.setManagerId("a"); // B already reports to A
 
         when(appUserRepository.findById("a")).thenReturn(Optional.of(userA));
         when(appUserRepository.existsByEmailAndIdNot(any(), eq("a"))).thenReturn(false);
         when(appUserRepository.findById("b")).thenReturn(Optional.of(userB));
-        when(designationRepository.findById("SE")).thenReturn(Optional.of(seDesig));
-        when(designationRepository.findById("CEO")).thenReturn(Optional.of(ceoDesig));
+        when(designationService.getRanksByCode(any())).thenReturn(Map.of("SE", (short) 20, "CEO", (short) 100));
 
-        AppUserRequest req = buildRequest("SE", "b"); // A tries to report to B → loop
+        AppUserRequest req = buildRequest("SE", "b");
         req.setEmail("a@test.com");
         assertThatThrownBy(() -> service.updateAppUser("a", req))
                 .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("loop");
+    }
+
+    // --- demotion guard ---
+
+    @Test
+    void updateUser_demotion_activeReportWouldRankAbove_throwsBusinessRule() {
+        AppUser ceoUser = new AppUser();
+        ceoUser.setId("ceo-id");
+        ceoUser.setStatus("ACTIVE");
+        ceoUser.setDesignationCode("CEO"); // current
+        ceoUser.setManagerId(null);
+        ceoUser.setEmail("ceo@test.com");
+
+        AppUser sseReport = new AppUser();
+        sseReport.setId("sse-id");
+        sseReport.setStatus("ACTIVE");
+        sseReport.setDesignationCode("SSE"); // rank 40, would exceed new JSE rank 10
+
+        when(appUserRepository.findById("ceo-id")).thenReturn(Optional.of(ceoUser));
+        when(appUserRepository.existsByEmailAndIdNot(any(), eq("ceo-id"))).thenReturn(false);
+        when(appUserRepository.findByManagerId("ceo-id")).thenReturn(List.of(sseReport));
+        // new designation JSE rank 10, report SSE rank 40 → should block
+        when(designationService.getRanksByCode(any())).thenReturn(Map.of("JSE", (short) 10, "SSE", (short) 40));
+
+        AppUserRequest req = buildRequest("JSE", null); // demote to JSE
+        req.setEmail("ceo@test.com");
+        assertThatThrownBy(() -> service.updateAppUser("ceo-id", req))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("direct report");
+    }
+
+    @Test
+    void updateUser_demotion_inactiveReportOnly_succeeds() {
+        AppUser ceoUser = new AppUser();
+        ceoUser.setId("ceo-id");
+        ceoUser.setStatus("ACTIVE");
+        ceoUser.setDesignationCode("CEO");
+        ceoUser.setManagerId(null);
+        ceoUser.setEmail("ceo@test.com");
+
+        AppUser inactiveReport = new AppUser();
+        inactiveReport.setId("r-id");
+        inactiveReport.setStatus("INACTIVE"); // INACTIVE → skipped by guard
+        inactiveReport.setDesignationCode("SSE");
+
+        when(appUserRepository.findById("ceo-id")).thenReturn(Optional.of(ceoUser));
+        when(appUserRepository.existsByEmailAndIdNot(any(), eq("ceo-id"))).thenReturn(false);
+        when(appUserRepository.findByManagerId("ceo-id")).thenReturn(List.of(inactiveReport));
+        when(designationService.getRanksByCode(any())).thenReturn(Map.of("JSE", (short) 10));
+        when(appUserRepository.save(any())).thenReturn(ceoUser);
+        when(userSkillRepository.findByUserId("ceo-id")).thenReturn(List.of());
+
+        AppUserRequest req = buildRequest("JSE", null);
+        req.setEmail("ceo@test.com");
+        service.updateAppUser("ceo-id", req); // should not throw
+
+        verify(appUserRepository).save(any());
+    }
+
+    @Test
+    void updateUser_demotion_reportWithUnknownDesignation_isSkipped() {
+        AppUser ceoUser = new AppUser();
+        ceoUser.setId("ceo-id");
+        ceoUser.setStatus("ACTIVE");
+        ceoUser.setDesignationCode("CEO");
+        ceoUser.setEmail("ceo@test.com");
+
+        AppUser unknownReport = new AppUser();
+        unknownReport.setId("r-id");
+        unknownReport.setStatus("ACTIVE");
+        unknownReport.setDesignationCode("RETIRED_CODE");
+
+        when(appUserRepository.findById("ceo-id")).thenReturn(Optional.of(ceoUser));
+        when(appUserRepository.existsByEmailAndIdNot(any(), eq("ceo-id"))).thenReturn(false);
+        when(appUserRepository.findByManagerId("ceo-id")).thenReturn(List.of(unknownReport));
+        when(designationService.getRanksByCode(any())).thenReturn(Map.of("JSE", (short) 10));
+        when(appUserRepository.save(any())).thenReturn(ceoUser);
+        when(userSkillRepository.findByUserId("ceo-id")).thenReturn(List.of());
+
+        AppUserRequest req = buildRequest("JSE", null);
+        req.setEmail("ceo@test.com");
+        service.updateAppUser("ceo-id", req);
+
+        verify(appUserRepository).save(any());
+    }
+
+    @Test
+    void updateUser_unknownNewDesignation_throwsBusinessRule() {
+        AppUser ceoUser = new AppUser();
+        ceoUser.setId("ceo-id");
+        ceoUser.setStatus("ACTIVE");
+        ceoUser.setDesignationCode("CEO");
+        ceoUser.setEmail("ceo@test.com");
+
+        when(appUserRepository.findById("ceo-id")).thenReturn(Optional.of(ceoUser));
+        when(appUserRepository.existsByEmailAndIdNot(any(), eq("ceo-id"))).thenReturn(false);
+        when(appUserRepository.findByManagerId("ceo-id")).thenReturn(List.of());
+        when(designationService.getRanksByCode(any())).thenReturn(Map.of());
+
+        AppUserRequest req = buildRequest("NO_SUCH_CODE", null);
+        req.setEmail("ceo@test.com");
+        assertThatThrownBy(() -> service.updateAppUser("ceo-id", req))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("Unknown designation");
+        verify(appUserRepository, never()).save(any());
     }
 
     // --- updateStatus ---
@@ -226,7 +314,7 @@ class AppUserServiceTest {
     void delete_isCoeLabHead_throwsConflict() {
         when(appUserRepository.findById("user-id")).thenReturn(Optional.of(user));
         when(appUserRepository.findByManagerId("user-id")).thenReturn(List.of());
-        when(coeLabRepository.existsByHeadUserId("user-id")).thenReturn(true);
+        when(coeLabService.isHeadOfAnyLab("user-id")).thenReturn(true);
 
         assertThatThrownBy(() -> service.deleteAppUser("user-id"))
                 .isInstanceOf(ConflictException.class)
@@ -237,7 +325,7 @@ class AppUserServiceTest {
     void delete_hasVerifiedSkills_throwsConflict() {
         when(appUserRepository.findById("user-id")).thenReturn(Optional.of(user));
         when(appUserRepository.findByManagerId("user-id")).thenReturn(List.of());
-        when(coeLabRepository.existsByHeadUserId("user-id")).thenReturn(false);
+        when(coeLabService.isHeadOfAnyLab("user-id")).thenReturn(false);
         when(userSkillRepository.existsByVerifiedBy("user-id")).thenReturn(true);
 
         assertThatThrownBy(() -> service.deleteAppUser("user-id"))
@@ -249,8 +337,9 @@ class AppUserServiceTest {
     void delete_clean_succeeds() {
         when(appUserRepository.findById("user-id")).thenReturn(Optional.of(user));
         when(appUserRepository.findByManagerId("user-id")).thenReturn(List.of());
-        when(coeLabRepository.existsByHeadUserId("user-id")).thenReturn(false);
+        when(coeLabService.isHeadOfAnyLab("user-id")).thenReturn(false);
         when(userSkillRepository.existsByVerifiedBy("user-id")).thenReturn(false);
+        when(userSkillRepository.findByUserId("user-id")).thenReturn(List.of());
 
         service.deleteAppUser("user-id");
 

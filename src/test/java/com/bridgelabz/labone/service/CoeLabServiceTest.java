@@ -45,6 +45,9 @@ class CoeLabServiceTest {
     @Mock
     ScopeService scopeService;
 
+    @Mock
+    AuditService auditService;
+
     @InjectMocks
     CoeLabServiceImpl service;
 

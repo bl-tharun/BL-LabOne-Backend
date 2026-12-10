@@ -1,4 +1,3 @@
-
 package com.bridgelabz.labone.service.impl;
 
 import com.bridgelabz.labone.dto.request.LocationRequest;
@@ -9,6 +8,8 @@ import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.CoeLabRepository;
 import com.bridgelabz.labone.repository.LocationRepository;
+import com.bridgelabz.labone.constant.AuditConstants;
+import com.bridgelabz.labone.service.AuditService;
 import com.bridgelabz.labone.service.LocationService;
 
 import java.util.Locale;
@@ -24,14 +25,17 @@ public class LocationServiceImpl implements LocationService {
     private final LocationRepository locationRepository;
     private final CoeLabRepository coeLabRepository;
     private final AppUserRepository appUserRepository;
+    private final AuditService auditService;
 
     public LocationServiceImpl(
             LocationRepository locationRepository,
             CoeLabRepository coeLabRepository,
-            AppUserRepository appUserRepository) {
+            AppUserRepository appUserRepository,
+            AuditService auditService) {
         this.locationRepository = locationRepository;
         this.coeLabRepository = coeLabRepository;
         this.appUserRepository = appUserRepository;
+        this.auditService = auditService;
     }
 
     @Override
@@ -55,9 +59,10 @@ public class LocationServiceImpl implements LocationService {
         location.setName(name);
         location.setKind(kind);
 
-        Location savedLocation = locationRepository.save(location);
-        // TODO audit
-        return convertToResponse(savedLocation);
+        LocationResponse response = convertToResponse(locationRepository.save(location));
+        auditService.log(AuditConstants.CREATE, AuditConstants.ENTITY_LOCATION, response.getId(), null,
+                "Location created: " + response.getCode(), null, response);
+        return response;
     }
 
     @Override
@@ -96,13 +101,16 @@ public class LocationServiceImpl implements LocationService {
             throw new ConflictException("Location name already exists");
         }
 
+        LocationResponse before = convertToResponse(location);
+
         location.setCode(code);
         location.setName(name);
         location.setKind(kind);
 
-        Location updatedLocation = locationRepository.save(location);
-        // TODO audit
-        return convertToResponse(updatedLocation);
+        LocationResponse after = convertToResponse(locationRepository.save(location));
+        auditService.log(AuditConstants.UPDATE, AuditConstants.ENTITY_LOCATION, id, null,
+                "Location updated: " + after.getCode(), before, after);
+        return after;
     }
 
     @Override
@@ -123,8 +131,10 @@ public class LocationServiceImpl implements LocationService {
             throw new ConflictException("Cannot delete location: it is in use by projects");
         }
 
+        LocationResponse before = convertToResponse(location);
         locationRepository.delete(location);
-        // TODO audit
+        auditService.log(AuditConstants.DELETE, AuditConstants.ENTITY_LOCATION, id, null,
+                "Location deleted: " + location.getCode(), before, null);
     }
 
     private static String normalizeOptional(String value) {

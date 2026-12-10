@@ -1,19 +1,22 @@
 package com.bridgelabz.labone.repository;
 
-import com.bridgelabz.labone.entity.AppUser;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
-import java.time.Instant;
-import java.util.Collection;
-import java.util.List;
-import java.util.Optional;
+import com.bridgelabz.labone.entity.AppUser;
+
+import jakarta.persistence.LockModeType;
 
 @Repository
 public interface AppUserRepository extends JpaRepository<AppUser, String> {
@@ -23,6 +26,10 @@ public interface AppUserRepository extends JpaRepository<AppUser, String> {
     boolean existsByEmailAndIdNot(String email, String id);
 
     Optional<AppUser> findByEmail(String email);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM AppUser u WHERE u.id = :id")
+    Optional<AppUser> findByIdForUpdate(@Param("id") String id);
 
     boolean existsByManagerIdAndStatus(String managerId, String status);
 

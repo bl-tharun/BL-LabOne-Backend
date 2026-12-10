@@ -1,12 +1,5 @@
 package com.bridgelabz.labone.security;
 
-import com.bridgelabz.labone.IntegrationTest;
-import com.bridgelabz.labone.dto.request.AppUserRequest;
-import com.bridgelabz.labone.dto.response.AppUserResponse;
-import com.bridgelabz.labone.dto.response.MeResponse;
-import com.bridgelabz.labone.entity.AppUser;
-import com.bridgelabz.labone.repository.AppUserRepository;
-import com.bridgelabz.labone.service.AppUserService;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -14,6 +7,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -21,11 +17,17 @@ import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.bridgelabz.labone.IntegrationTest;
+import com.bridgelabz.labone.dto.request.AppUserRequest;
+import com.bridgelabz.labone.dto.response.AppUserResponse;
+import com.bridgelabz.labone.dto.response.MeResponse;
+import com.bridgelabz.labone.entity.AppUser;
+import com.bridgelabz.labone.repository.AppUserRepository;
+import com.bridgelabz.labone.service.AppUserService;
 
 /**
- * Verifies mixed-case email creation, Google sign-in, google_subject binding, and active-status checks on TiDB.
+ * Verifies mixed-case email creation, Google sign-in, google_subject binding,
+ * and active-status checks on TiDB.
  */
 class AuthIntegrationTest extends IntegrationTest {
 
@@ -82,7 +84,7 @@ class AuthIntegrationTest extends IntegrationTest {
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
             AppUserRequest request = new AppUserRequest();
-            request.setEmail("Concurrent.Auth@BridgeLabz.com");
+            request.setEmail("Concurrent.Auth." + UUID.randomUUID() + "@BridgeLabz.com");
             request.setFullName("Concurrent Auth User");
             request.setDesignationCode("SE");
             AppUserResponse created = appUserService.createAppUser(request);
@@ -91,10 +93,10 @@ class AuthIntegrationTest extends IntegrationTest {
             CountDownLatch readyLatch = new CountDownLatch(2);
             CountDownLatch startLatch = new CountDownLatch(1);
 
-            Future<AttemptResult> first = executor.submit(() ->
-                    attemptGoogleLogin(created.getEmail(), "google-sub-race-1", readyLatch, startLatch));
-            Future<AttemptResult> second = executor.submit(() ->
-                    attemptGoogleLogin(created.getEmail(), "google-sub-race-2", readyLatch, startLatch));
+            Future<AttemptResult> first = executor.submit(()
+                    -> attemptGoogleLogin(created.getEmail(), "google-sub-race-1", readyLatch, startLatch));
+            Future<AttemptResult> second = executor.submit(()
+                    -> attemptGoogleLogin(created.getEmail(), "google-sub-race-2", readyLatch, startLatch));
 
             assertThat(readyLatch.await(5, TimeUnit.SECONDS)).isTrue();
             startLatch.countDown();
@@ -116,6 +118,53 @@ class AuthIntegrationTest extends IntegrationTest {
 
             AppUser persisted = appUserRepository.findById(created.getId()).orElseThrow();
             assertThat(persisted.getGoogleSubject()).isEqualTo(successes.get(0).subject());
+        } finally {
+            executor.shutdownNow();
+            SecurityContextHolder.clearContext();
+            if (createdId != null) {
+                appUserRepository.deleteById(createdId);
+            }
+            appUserRepository.deleteById(ceoId);
+        }
+    }
+
+    @Test
+    void concurrentFirstLoginWithSameGoogleSubjectBothSucceed() throws Exception {
+        String ceoId = authenticateAsCeo();
+        String createdId = null;
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            AppUserRequest request = new AppUserRequest();
+            request.setEmail("Concurrent.Same." + UUID.randomUUID() + "@BridgeLabz.com");
+            request.setFullName("Concurrent Same Subject User");
+            request.setDesignationCode("SE");
+            AppUserResponse created = appUserService.createAppUser(request);
+            createdId = created.getId();
+
+            CountDownLatch readyLatch = new CountDownLatch(2);
+            CountDownLatch startLatch = new CountDownLatch(1);
+
+            Future<AttemptResult> first = executor.submit(()
+                    -> attemptGoogleLogin(created.getEmail(), "google-sub-same-race", readyLatch, startLatch));
+            Future<AttemptResult> second = executor.submit(()
+                    -> attemptGoogleLogin(created.getEmail(), "google-sub-same-race", readyLatch, startLatch));
+
+            assertThat(readyLatch.await(5, TimeUnit.SECONDS)).isTrue();
+            startLatch.countDown();
+
+            List<AttemptResult> results = List.of(
+                    first.get(15, TimeUnit.SECONDS),
+                    second.get(15, TimeUnit.SECONDS)
+            );
+
+            assertThat(results).allSatisfy(result -> {
+                assertThat(result.profile()).isNotNull();
+                assertThat(result.error()).isNull();
+                assertThat(result.profile().id()).isEqualTo(created.getId());
+            });
+
+            AppUser persisted = appUserRepository.findById(created.getId()).orElseThrow();
+            assertThat(persisted.getGoogleSubject()).isEqualTo("google-sub-same-race");
         } finally {
             executor.shutdownNow();
             SecurityContextHolder.clearContext();
@@ -158,5 +207,6 @@ class AuthIntegrationTest extends IntegrationTest {
     }
 
     private record AttemptResult(String subject, MeResponse profile, Throwable error) {
+
     }
 }

@@ -18,7 +18,8 @@ public record AuthProperties(Google google, Jwt jwt) {
 
     public record Jwt(
             String secret,
-            Duration expiration
+            Duration expiration,
+            Duration refreshExpiration
     ) {
     }
 }
