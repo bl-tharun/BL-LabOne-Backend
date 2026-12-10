@@ -405,6 +405,19 @@ public class AppUserServiceImpl implements AppUserService {
     }
 
     @Override
+    @Transactional
+    public MeResponse devSignIn(String email) {
+        AppUser user = appUserRepository.findByEmail(normalizeEmail(email))
+                .orElseThrow(() -> new BadCredentialsException(GENERIC_ACCESS_DENIED));
+        if (!STATUS_ACTIVE.equalsIgnoreCase(user.getStatus())) {
+            throw new DisabledException(GENERIC_ACCESS_DENIED);
+        }
+        auditService.logAsActor(user.getId(), AuditConstants.DEV_SIGN_IN, AuditConstants.ENTITY_APP_USER,
+                user.getId(), user.getId(), "Signed in with the test sign-in endpoint: " + user.getEmail(), null, null);
+        return toMeResponse(user);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public MeResponse getActiveUserProfile(String id) {
         AppUser user = appUserRepository.findById(id)
