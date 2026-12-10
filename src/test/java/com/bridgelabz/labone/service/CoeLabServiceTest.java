@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import com.bridgelabz.labone.dto.request.CoeLabRequest;
 import com.bridgelabz.labone.dto.response.CoeLabResponse;
+import com.bridgelabz.labone.dto.response.ScopeContext;
 import com.bridgelabz.labone.entity.AppUser;
 import com.bridgelabz.labone.entity.CoeLab;
 import com.bridgelabz.labone.entity.Location;
@@ -20,12 +21,14 @@ import com.bridgelabz.labone.repository.CoeLabRepository;
 import com.bridgelabz.labone.repository.LocationRepository;
 import com.bridgelabz.labone.service.impl.CoeLabServiceImpl;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.access.AccessDeniedException;
 
 @ExtendWith(MockitoExtension.class)
 class CoeLabServiceTest {
@@ -38,6 +41,9 @@ class CoeLabServiceTest {
 
     @Mock
     AppUserRepository appUserRepository;
+
+    @Mock
+    ScopeService scopeService;
 
     @InjectMocks
     CoeLabServiceImpl service;
@@ -75,7 +81,7 @@ class CoeLabServiceTest {
     void createCoeLab_duplicateCode_throwsConflict() {
         when(coeLabRepository.existsByCode("SRM-COE")).thenReturn(true);
 
-        CoeLabRequest request = buildRequest("SRM-COE", "SRM CoE", "SRMIST", "loc-1", null);
+        CoeLabRequest request = buildRequest("srm-coe", "SRM CoE", "SRMIST", "loc-1", null);
         assertThatThrownBy(() -> service.createCoeLab(request))
                 .isInstanceOf(ConflictException.class)
                 .hasMessageContaining("CoeLab code already exists");
@@ -162,11 +168,11 @@ class CoeLabServiceTest {
         coeHead.setCoeLabId("other-coe");
         CoeLab existing = new CoeLab("coe-1", "SRM-COE", "SRM CoE", "SRMIST", location, null);
         when(coeLabRepository.findById("coe-1")).thenReturn(Optional.of(existing));
-        when(coeLabRepository.existsByCodeIgnoreCaseAndIdNot("SRM-COE", "coe-1")).thenReturn(false);
+        when(coeLabRepository.existsByCodeAndIdNot("SRM-COE", "coe-1")).thenReturn(false);
         when(coeLabRepository.existsByNameIgnoreCaseAndIdNot("SRM CoE", "coe-1")).thenReturn(false);
         when(locationRepository.findById("loc-1")).thenReturn(Optional.of(location));
         when(appUserRepository.findById(coeHead.getId())).thenReturn(Optional.of(coeHead));
-        when(coeLabRepository.existsByHeadUserIdAndIdNot(coeHead.getId(), "other-coe")).thenReturn(true);
+        when(coeLabRepository.existsByHeadUserIdAndIdNot(coeHead.getId(), "coe-1")).thenReturn(true);
 
         CoeLabRequest request = buildRequest("SRM-COE", "SRM CoE", "SRMIST", "loc-1", coeHead.getId());
         assertThatThrownBy(() -> service.updateCoeLab("coe-1", request))
@@ -179,11 +185,9 @@ class CoeLabServiceTest {
         coeHead.setCoeLabId("coe-1");
         CoeLab existing = new CoeLab("coe-1", "SRM-COE", "SRM CoE", "SRMIST", location, coeHead);
         when(coeLabRepository.findById("coe-1")).thenReturn(Optional.of(existing));
-        when(coeLabRepository.existsByCodeIgnoreCaseAndIdNot("SRM-COE", "coe-1")).thenReturn(false);
+        when(coeLabRepository.existsByCodeAndIdNot("SRM-COE", "coe-1")).thenReturn(false);
         when(coeLabRepository.existsByNameIgnoreCaseAndIdNot("SRM CoE Updated", "coe-1")).thenReturn(false);
         when(locationRepository.findById("loc-1")).thenReturn(Optional.of(location));
-        when(appUserRepository.findById(coeHead.getId())).thenReturn(Optional.of(coeHead));
-        when(coeLabRepository.existsByHeadUserIdAndIdNot(coeHead.getId(), "coe-1")).thenReturn(false);
         when(coeLabRepository.save(any(CoeLab.class))).thenAnswer(inv -> inv.getArgument(0));
 
         CoeLabRequest request = buildRequest("SRM-COE", "SRM CoE Updated", "SRMIST", "loc-1", coeHead.getId());
@@ -194,7 +198,36 @@ class CoeLabServiceTest {
     }
 
     @Test
+    void updateCoeLab_unchangedHeadNoLongerActive_stillSaves() {
+        coeHead.setStatus("INACTIVE");
+        CoeLab existing = new CoeLab("coe-1", "SRM-COE", "SRM CoE", "SRMIST", location, coeHead);
+        when(coeLabRepository.findById("coe-1")).thenReturn(Optional.of(existing));
+        when(coeLabRepository.existsByCodeAndIdNot("SRM-COE", "coe-1")).thenReturn(false);
+        when(coeLabRepository.existsByNameIgnoreCaseAndIdNot("SRM CoE Renamed", "coe-1")).thenReturn(false);
+        when(locationRepository.findById("loc-1")).thenReturn(Optional.of(location));
+        when(coeLabRepository.save(any(CoeLab.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CoeLabRequest request = buildRequest("srm-coe", "SRM CoE Renamed", "SRMIST", "loc-1", coeHead.getId());
+        CoeLabResponse response = service.updateCoeLab("coe-1", request);
+
+        assertThat(response.getName()).isEqualTo("SRM CoE Renamed");
+        assertThat(response.getCode()).isEqualTo("SRM-COE");
+    }
+
+    @Test
+    void deleteCoeLab_withoutManageCoeLabs_throwsAccessDenied() {
+        ScopeContext coo = scopeWith(Set.of("MANAGE_LOCATIONS"));
+        when(scopeService.currentScope()).thenReturn(coo);
+        when(scopeService.hasPermission(coo, "MANAGE_COE_LABS")).thenReturn(false);
+
+        assertThatThrownBy(() -> service.deleteCoeLab("coe-1"))
+                .isInstanceOf(AccessDeniedException.class);
+        verify(coeLabRepository, never()).delete(any());
+    }
+
+    @Test
     void deleteCoeLab_notFound_throws404() {
+        allowManageCoeLabs();
         when(coeLabRepository.findById("missing")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.deleteCoeLab("missing"))
@@ -203,6 +236,7 @@ class CoeLabServiceTest {
 
     @Test
     void deleteCoeLab_inUseByProjects_throwsConflict() {
+        allowManageCoeLabs();
         CoeLab existing = new CoeLab("coe-1", "SRM-COE", "SRM CoE", "SRMIST", location, null);
         when(coeLabRepository.findById("coe-1")).thenReturn(Optional.of(existing));
         when(coeLabRepository.countProjectsByCoeLabId("coe-1")).thenReturn(1L);
@@ -216,6 +250,7 @@ class CoeLabServiceTest {
 
     @Test
     void deleteCoeLab_inUseByUsers_throwsConflict() {
+        allowManageCoeLabs();
         CoeLab existing = new CoeLab("coe-1", "SRM-COE", "SRM CoE", "SRMIST", location, null);
         when(coeLabRepository.findById("coe-1")).thenReturn(Optional.of(existing));
         when(coeLabRepository.countProjectsByCoeLabId("coe-1")).thenReturn(0L);
@@ -230,6 +265,7 @@ class CoeLabServiceTest {
 
     @Test
     void deleteCoeLab_unused_deletesSuccessfully() {
+        allowManageCoeLabs();
         CoeLab existing = new CoeLab("coe-1", "SRM-COE", "SRM CoE", "SRMIST", location, null);
         when(coeLabRepository.findById("coe-1")).thenReturn(Optional.of(existing));
         when(coeLabRepository.countProjectsByCoeLabId("coe-1")).thenReturn(0L);
@@ -238,6 +274,17 @@ class CoeLabServiceTest {
         service.deleteCoeLab("coe-1");
 
         verify(coeLabRepository).delete(existing);
+    }
+
+    private void allowManageCoeLabs() {
+        ScopeContext cto = scopeWith(Set.of("MANAGE_COE_LABS"));
+        when(scopeService.currentScope()).thenReturn(cto);
+        when(scopeService.hasPermission(cto, "MANAGE_COE_LABS")).thenReturn(true);
+    }
+
+    private static ScopeContext scopeWith(Set<String> permissions) {
+        return new ScopeContext("caller-1", "CTO", (short) 90, "BELOW_CTO", permissions,
+                null, null, false, Set.of(), Set.of(), Set.of());
     }
 
     private static CoeLabRequest buildRequest(

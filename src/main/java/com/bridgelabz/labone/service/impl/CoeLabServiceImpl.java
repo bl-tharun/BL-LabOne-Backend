@@ -4,26 +4,25 @@ package com.bridgelabz.labone.service.impl;
 import com.bridgelabz.labone.constant.AppConstants;
 import com.bridgelabz.labone.dto.request.CoeLabRequest;
 import com.bridgelabz.labone.dto.response.CoeLabResponse;
-import com.bridgelabz.labone.dto.response.MeResponse;
+import com.bridgelabz.labone.dto.response.ScopeContext;
 import com.bridgelabz.labone.entity.AppUser;
 import com.bridgelabz.labone.entity.CoeLab;
-import com.bridgelabz.labone.entity.Designation;
 import com.bridgelabz.labone.entity.Location;
 import com.bridgelabz.labone.exception.BusinessRuleException;
 import com.bridgelabz.labone.exception.ConflictException;
 import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.CoeLabRepository;
-import com.bridgelabz.labone.repository.DesignationRepository;
 import com.bridgelabz.labone.repository.LocationRepository;
 import com.bridgelabz.labone.service.CoeLabService;
+import com.bridgelabz.labone.service.ScopeService;
 
+import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,28 +30,28 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class CoeLabServiceImpl implements CoeLabService {
 
-    private static final short DEFAULT_MIN_COELAB_ADMIN_RANK = 90;
     private static final String STATUS_ACTIVE = "ACTIVE";
+    private static final String PERMISSION_MANAGE_COE_LABS = "MANAGE_COE_LABS";
 
     private final CoeLabRepository coeLabRepository;
     private final LocationRepository locationRepository;
     private final AppUserRepository appUserRepository;
-    private final DesignationRepository designationRepository;
+    private final ScopeService scopeService;
 
     public CoeLabServiceImpl(
             CoeLabRepository coeLabRepository,
             LocationRepository locationRepository,
             AppUserRepository appUserRepository,
-            DesignationRepository designationRepository) {
+            ScopeService scopeService) {
         this.coeLabRepository = coeLabRepository;
         this.locationRepository = locationRepository;
         this.appUserRepository = appUserRepository;
-        this.designationRepository = designationRepository;
+        this.scopeService = scopeService;
     }
 
     @Override
     public CoeLabResponse createCoeLab(CoeLabRequest request) {
-        String code = request.getCode().strip();
+        String code = request.getCode().strip().toUpperCase(Locale.ROOT);
         String name = request.getName().strip();
         String university = request.getUniversity().strip();
         String locationId = request.getLocationId().strip();
@@ -69,7 +68,7 @@ public class CoeLabServiceImpl implements CoeLabService {
         Location location = locationRepository.findById(locationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Location", locationId));
 
-        AppUser headUser = resolveHeadUser(headUserId);
+        AppUser headUser = resolveHeadUser(headUserId, null);
 
         CoeLab coeLab = new CoeLab();
         coeLab.setId(UUID.randomUUID().toString());
@@ -106,13 +105,13 @@ public class CoeLabServiceImpl implements CoeLabService {
         CoeLab coeLab = coeLabRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("CoeLab", id));
 
-        String code = request.getCode().strip();
+        String code = request.getCode().strip().toUpperCase(Locale.ROOT);
         String name = request.getName().strip();
         String university = request.getUniversity().strip();
         String locationId = request.getLocationId().strip();
         String headUserId = normalizeOptional(request.getHeadUserId());
 
-        if (coeLabRepository.existsByCodeIgnoreCaseAndIdNot(code, id)) {
+        if (coeLabRepository.existsByCodeAndIdNot(code, id)) {
             throw new ConflictException("CoeLab code already exists");
         }
 
@@ -123,7 +122,11 @@ public class CoeLabServiceImpl implements CoeLabService {
         Location location = locationRepository.findById(locationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Location", locationId));
 
-        AppUser headUser = resolveHeadUser(headUserId);
+        // Re-check the head only when it changes, so a lab whose head was later deactivated can still be edited.
+        String currentHeadId = coeLab.getHeadUser() != null ? coeLab.getHeadUser().getId() : null;
+        AppUser headUser = Objects.equals(headUserId, currentHeadId)
+                ? coeLab.getHeadUser()
+                : resolveHeadUser(headUserId, id);
 
         coeLab.setCode(code);
         coeLab.setName(name);
@@ -137,12 +140,13 @@ public class CoeLabServiceImpl implements CoeLabService {
 
     @Override
     public void deleteCoeLab(String id) {
-        MeResponse caller = verifyDeleteAuthorizationAndRank();
+        ScopeContext scope = scopeService.currentScope();
+        if (!scopeService.hasPermission(scope, PERMISSION_MANAGE_COE_LABS)) {
+            throw new AccessDeniedException("Missing permission: " + PERMISSION_MANAGE_COE_LABS);
+        }
 
         CoeLab coeLab = coeLabRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("CoeLab", id));
-
-        verifyHierarchyAgainstHeadUser(caller, coeLab.getHeadUser());
 
         if (coeLabRepository.countProjectsByCoeLabId(id) > 0) {
             throw new ConflictException("Cannot delete CoE lab: it is in use by projects");
@@ -155,48 +159,7 @@ public class CoeLabServiceImpl implements CoeLabService {
         coeLabRepository.delete(coeLab);
     }
 
-    private MeResponse verifyDeleteAuthorizationAndRank() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || !auth.isAuthenticated()) {
-            return null;
-        }
-
-        if (auth.getPrincipal() instanceof MeResponse caller) {
-            String roleCode = caller.designation() != null ? caller.designation().code() : null;
-            if (!AppConstants.ROLE_CEO.equalsIgnoreCase(roleCode) && !AppConstants.ROLE_CTO.equalsIgnoreCase(roleCode)) {
-                throw new AccessDeniedException("Only CEO or CTO can delete CoE labs");
-            }
-            short minRank = designationRepository.findById(AppConstants.ROLE_CTO)
-                    .map(Designation::getRank)
-                    .orElse(DEFAULT_MIN_COELAB_ADMIN_RANK);
-            if (caller.designation().rank() < minRank) {
-                throw new BusinessRuleException("Caller designation rank is insufficient to delete CoE labs");
-            }
-            return caller;
-        }
-
-        boolean permitted = auth.getAuthorities().stream()
-                .anyMatch(a -> ("ROLE_" + AppConstants.ROLE_CEO).equals(a.getAuthority())
-                        || ("ROLE_" + AppConstants.ROLE_CTO).equals(a.getAuthority()));
-        if (!permitted) {
-            throw new AccessDeniedException("Only CEO or CTO can delete CoE labs");
-        }
-        return null;
-    }
-
-    private void verifyHierarchyAgainstHeadUser(MeResponse caller, AppUser headUser) {
-        if (caller == null || headUser == null || AppConstants.ROLE_CEO.equalsIgnoreCase(caller.designation().code())) {
-            return;
-        }
-        Designation headDesig = designationRepository.findById(headUser.getDesignationCode()).orElse(null);
-        if (headDesig != null && headDesig.getRank() != null
-                && caller.designation().rank() <= headDesig.getRank()) {
-            throw new BusinessRuleException(
-                    "Caller designation rank must be higher than the CoE Lab head's rank");
-        }
-    }
-
-    private AppUser resolveHeadUser(String headUserId) {
+    private AppUser resolveHeadUser(String headUserId, String labId) {
         if (headUserId == null) {
             return null;
         }
@@ -208,9 +171,9 @@ public class CoeLabServiceImpl implements CoeLabService {
         if (!AppConstants.ROLE_COE_HEAD.equalsIgnoreCase(headUser.getDesignationCode())) {
             throw new BusinessRuleException("Head user must have the COE_HEAD designation");
         }
-        boolean alreadyHeadsAnotherLab = (headUser.getCoeLabId() == null)
+        boolean alreadyHeadsAnotherLab = (labId == null)
                 ? coeLabRepository.existsByHeadUserId(headUserId)
-                : coeLabRepository.existsByHeadUserIdAndIdNot(headUserId, headUser.getCoeLabId());
+                : coeLabRepository.existsByHeadUserIdAndIdNot(headUserId, labId);
         if (alreadyHeadsAnotherLab) {
             throw new BusinessRuleException("User already heads another CoE lab");
         }
