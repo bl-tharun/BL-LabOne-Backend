@@ -12,6 +12,7 @@ public final class AuditConstants {
     public static final String UPDATE_STATUS = "UPDATE_STATUS";
     public static final String UPDATE_SKILLS = "UPDATE_SKILLS";
     public static final String GOOGLE_SUBJECT_BOUND = "GOOGLE_SUBJECT_BOUND";
+    public static final String DEV_SIGN_IN = "DEV_SIGN_IN";
 
     // Entity types (table names)
     public static final String ENTITY_APP_USER = "app_user";

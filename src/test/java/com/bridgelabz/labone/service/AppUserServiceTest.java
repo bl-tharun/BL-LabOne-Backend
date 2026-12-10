@@ -2,6 +2,7 @@ package com.bridgelabz.labone.service;
 
 import com.bridgelabz.labone.dto.request.AppUserRequest;
 import com.bridgelabz.labone.dto.request.UserSkillRequest;
+import com.bridgelabz.labone.dto.response.AppUserResponse;
 import com.bridgelabz.labone.dto.response.DesignationResponse;
 import com.bridgelabz.labone.dto.response.MeResponse;
 import com.bridgelabz.labone.dto.response.ScopeContext;
@@ -471,6 +472,27 @@ class AppUserServiceTest {
     }
 
     @Test
+    void createAppUser_cooCanCreateUserAcrossCoELabs() {
+        ScopeContext cooScope = new ScopeContext(
+                "coo-id", "COO", (short) 90, "ORG_BY_LOCATION",
+                Set.of("MANAGE_PEOPLE"), "loc-1", null, true,
+                Set.of(), Set.of(), Set.of());
+        when(scopeService.currentScope()).thenReturn(cooScope);
+        when(appUserRepository.existsByEmail(any())).thenReturn(false);
+        when(appUserRepository.save(any(AppUser.class))).thenAnswer(invocation -> {
+            AppUser created = invocation.getArgument(0);
+            created.setId("created-user-id");
+            return created;
+        });
+        when(userSkillRepository.findByUserId("created-user-id")).thenReturn(List.of());
+
+        AppUserResponse created = service.createAppUser(buildRequest("SE", null));
+
+        assertThat(created.getId()).isEqualTo("created-user-id");
+        verify(appUserRepository).save(any(AppUser.class));
+    }
+
+    @Test
     void createAppUser_equalOrHigherRank_throwsBusinessRule() {
         ScopeContext scope = new ScopeContext(
                 "eng-lead-1", "ENG_LEAD", (short) 60, "REPORTING_LINE",
@@ -610,6 +632,41 @@ class AppUserServiceTest {
         MeResponse me = service.getActiveUserProfile("user-id");
 
         assertThat(me.scope().level()).isEqualTo("OWN");
+    }
+
+    // --- test sign-in (D-49) ---
+
+    @Test
+    void devSignIn_activeUser_returnsProfileAndWritesAuditRow() {
+        user.setEmail("se-1@example.test");
+        when(appUserRepository.findByEmail("se-1@example.test")).thenReturn(Optional.of(user));
+        when(designationService.getDesignationByCode("SE"))
+                .thenReturn(new DesignationResponse("SE", "Software Engineer", (short) 20, "my_day", true, "OWN", List.of()));
+
+        MeResponse me = service.devSignIn("  SE-1@Example.test ");
+
+        assertThat(me.id()).isEqualTo("user-id");
+        verify(auditService).logAsActor(eq("user-id"), eq("DEV_SIGN_IN"), eq("app_user"), eq("user-id"),
+                eq("user-id"), anyString(), isNull(), isNull());
+    }
+
+    @Test
+    void devSignIn_inactiveUser_isRejectedWithoutAuditRow() {
+        user.setStatus("INACTIVE");
+        when(appUserRepository.findByEmail("se-1@example.test")).thenReturn(Optional.of(user));
+
+        assertThatThrownBy(() -> service.devSignIn("se-1@example.test"))
+                .isInstanceOf(org.springframework.security.authentication.DisabledException.class);
+        verifyNoInteractions(auditService);
+    }
+
+    @Test
+    void devSignIn_unknownEmail_isRejected() {
+        when(appUserRepository.findByEmail("nobody@example.test")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.devSignIn("nobody@example.test"))
+                .isInstanceOf(BadCredentialsException.class);
+        verifyNoInteractions(auditService);
     }
 
     // --- helpers ---

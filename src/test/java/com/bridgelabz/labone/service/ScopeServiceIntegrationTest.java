@@ -138,14 +138,17 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
             assertThatCode(() -> scopeService.assertCanAccessUser(ceoScope, seSrmMember.getId()))
                     .doesNotThrowAnyException();
 
-            // 2. COO: sees active users at their location only
+            // 2. COO: org-wide access, grouped by location in the UI
             ScopeContext cooScope = scopeService.resolveForUser(coo.getId());
             assertThat(cooScope.scopeLevel()).isEqualTo("ORG_BY_LOCATION");
-            assertThat(cooScope.orgWide()).isFalse();
-            assertThat(cooScope.visibleUserIds()).contains(coo.getId(), ceo.getId(), seBlr.getId());
-            assertThatCode(() -> scopeService.assertCanAccessUser(cooScope, seBlr.getId()))
+            assertThat(cooScope.orgWide()).isTrue();
+            assertThat(cooScope.visibleUserIds()).isEmpty();
+            assertThatCode(() -> scopeService.assertCanAccessUser(cooScope, seChtPeer.getId()))
                     .doesNotThrowAnyException();
-            assertNotFoundOnOutOfScopeAccess(cooScope, seChtPeer.getId());
+            seSrmMember.setStatus("INACTIVE");
+            appUserRepository.save(seSrmMember);
+            assertThatCode(() -> scopeService.assertCanAccessUser(cooScope, seSrmMember.getId()))
+                    .doesNotThrowAnyException();
 
             // 3. COE_HEAD: sees own CoE lab (including seChtPeer) + reporting line (including cross-lab moduleLeadSrm)
             ScopeContext coeHeadScope = scopeService.resolveForUser(coeHeadCht.getId());

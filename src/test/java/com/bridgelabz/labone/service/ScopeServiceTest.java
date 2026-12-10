@@ -130,30 +130,21 @@ class ScopeServiceTest {
     }
 
     @Test
-    void resolveForUser_orgByLocationScope_includesOnlyActiveUsersAtCooLocation() {
+    void resolveForUser_orgByLocationScope_setsOrgWideWithLocationId() {
         AppUser coo = user("coo-1", "COO", "ACTIVE", "loc-blr", null);
         Designation cooDesig = designation("COO", (short) 90, "ORG_BY_LOCATION",
                 List.of("MANAGE_LOCATIONS", "MANAGE_PEOPLE"));
 
         when(appUserRepository.findById("coo-1")).thenReturn(Optional.of(coo));
         when(designationRepository.findById("COO")).thenReturn(Optional.of(cooDesig));
-        when(appUserRepository.findActiveUserIdsByLocationId("loc-blr"))
-                .thenReturn(List.of("coo-1", "blr-user-1", "blr-user-2"));
 
         ScopeContext scope = scopeService.resolveForUser("coo-1");
 
-        assertThat(scope.orgWide()).isFalse();
+        assertThat(scope.orgWide()).isTrue();
         assertThat(scope.scopeLevel()).isEqualTo("ORG_BY_LOCATION");
         assertThat(scope.locationId()).isEqualTo("loc-blr");
-        assertThat(scope.visibleUserIds()).containsExactlyInAnyOrder(
-                "coo-1", "blr-user-1", "blr-user-2");
-        assertThat(scopeService.canAccessUser(scope, "blr-user-1")).isTrue();
-        assertThat(scopeService.canAccessUser(scope, "remote-user")).isFalse();
-        assertThatThrownBy(() -> scopeService.assertCanAccessUser(scope, "remote-user"))
-                .isInstanceOf(ResourceNotFoundException.class)
-                .extracting(ex -> ((ResourceNotFoundException) ex).getStatusCode())
-                .isEqualTo(HttpStatus.NOT_FOUND);
-        verify(appUserRepository).findActiveUserIdsByLocationId("loc-blr");
+        assertThat(scope.visibleUserIds()).isEmpty();
+        assertThat(scopeService.canAccessUser(scope, "remote-user")).isTrue();
         verify(appUserRepository, never()).findAllIdAndManagerId();
         verify(appUserRepository, never()).findUserIdsByDesignationRankLessThan(anyShort());
         verify(appUserRepository, never()).findWithFilters(any(), any(), any(), any(), any(), any());

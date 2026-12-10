@@ -47,6 +47,11 @@ app:
       secret: ${JWT_SECRET}
       expiration: 8h       # 8-hour app JWT (AUTH-02, D-11)
       refresh-expiration: 7d   # refresh token; rotated on every refresh, revoked on logout (D-46)
+    dev-sign-in:
+      # Test sign-in for frontend and QA; off unless set, never registered in prod (D-49). Min 32 bytes.
+      secret: ${DEV_SIGN_IN_SECRET:}
+      # Only users with this email domain can be signed in this way, so real people never can.
+      email-domain: ${DEV_SIGN_IN_EMAIL_DOMAIN:example.test}
   cors:
     # Comma-separated frontend origins; staging and prod get this from Render environment variables.
     allowed-origins: ${CORS_ALLOWED_ORIGINS}

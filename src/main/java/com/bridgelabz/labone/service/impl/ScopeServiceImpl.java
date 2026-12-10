@@ -1,14 +1,13 @@
 package com.bridgelabz.labone.service.impl;
 
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Queue;
-import java.util.Set;
-
+import com.bridgelabz.labone.dto.response.MeResponse;
+import com.bridgelabz.labone.dto.response.ScopeContext;
+import com.bridgelabz.labone.entity.AppUser;
+import com.bridgelabz.labone.entity.Designation;
+import com.bridgelabz.labone.exception.ResourceNotFoundException;
+import com.bridgelabz.labone.repository.AppUserRepository;
+import com.bridgelabz.labone.repository.DesignationRepository;
+import com.bridgelabz.labone.service.ScopeService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
@@ -23,14 +22,14 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 
-import com.bridgelabz.labone.dto.response.MeResponse;
-import com.bridgelabz.labone.dto.response.ScopeContext;
-import com.bridgelabz.labone.entity.AppUser;
-import com.bridgelabz.labone.entity.Designation;
-import com.bridgelabz.labone.exception.ResourceNotFoundException;
-import com.bridgelabz.labone.repository.AppUserRepository;
-import com.bridgelabz.labone.repository.DesignationRepository;
-import com.bridgelabz.labone.service.ScopeService;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
 
 @Service
 public class ScopeServiceImpl implements ScopeService {
@@ -129,15 +128,13 @@ public class ScopeServiceImpl implements ScopeService {
                 ? Set.copyOf(designation.getPermissions())
                 : Set.of();
 
-        boolean orgWide = SCOPE_ORG.equals(scopeLevel);
+        boolean orgWide = isOrgWideScope(scopeLevel);
         Set<String> visibleUserIds;
         Set<String> directReportIds = Set.of();
         Set<String> ledProjectIds = Set.of();
 
         if (orgWide) {
             visibleUserIds = Set.of();
-        } else if (SCOPE_ORG_BY_LOCATION.equals(scopeLevel)) {
-            visibleUserIds = findUsersInLocation(caller.getId(), caller.getLocationId());
         } else if (SCOPE_BELOW_CTO.equals(scopeLevel)) {
             Set<String> visible = new HashSet<>();
             visible.add(caller.getId());
@@ -225,19 +222,9 @@ public class ScopeServiceImpl implements ScopeService {
         }
     }
 
-    private Set<String> findUsersInLocation(String callerId, String locationId) {
-        Set<String> visible = new HashSet<>();
-        visible.add(callerId);
-
-        if (locationId == null || locationId.isBlank()) {
-            return Set.copyOf(visible);
-        }
-
-        List<String> locationUserIds = appUserRepository.findActiveUserIdsByLocationId(locationId);
-        if (locationUserIds != null) {
-            visible.addAll(locationUserIds);
-        }
-        return Set.copyOf(visible);
+    private boolean isOrgWideScope(String scopeLevel) {
+        return SCOPE_ORG.equals(scopeLevel)
+                || SCOPE_ORG_BY_LOCATION.equals(scopeLevel);
     }
 
     private boolean isReportingLineScope(String scopeLevel) {
@@ -262,8 +249,7 @@ public class ScopeServiceImpl implements ScopeService {
                     visible.addAll(findUsersInCoeLab(coeLabId));
                 }
             }
-            case SCOPE_REPORTING_LINE ->
-                visible.addAll(reportingLineIds);
+            case SCOPE_REPORTING_LINE -> visible.addAll(reportingLineIds);
             case SCOPE_TEAM_AND_LED_PROJECTS -> {
                 visible.addAll(reportingLineIds);
                 visible.addAll(findLedProjectMemberIds(callerId));
@@ -349,13 +335,12 @@ public class ScopeServiceImpl implements ScopeService {
         }
         List<String> ids = jdbcTemplate.queryForList(
                 "SELECT DISTINCT pm.user_id FROM project_member pm "
-                + "JOIN project p ON p.id = pm.project_id "
-                + "WHERE p.lead_id = ?",
+                        + "JOIN project p ON p.id = pm.project_id "
+                        + "WHERE p.lead_id = ?",
                 String.class, callerId);
         return ids != null ? Set.copyOf(ids) : Set.of();
     }
 
     private record ReportingLine(Set<String> directReportIds, Set<String> allReportIds) {
-
     }
 }

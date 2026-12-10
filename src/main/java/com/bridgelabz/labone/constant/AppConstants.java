@@ -15,6 +15,9 @@ public final class AppConstants {
     public static final String DESIGNATION_API = API + "/designations";
     public static final String LOCATION_API = API + "/locations";
     public static final String COE_LAB_API = API + "/coe-labs";
+    // Test sign-in for frontend and QA, off in prod (D-49).
+    public static final String DEV_SIGN_IN_API = AUTH_API + "/dev-sign-in";
+    public static final String DEV_SIGN_IN_SECRET_HEADER = "X-Dev-Sign-In-Secret";
 
     // Designation / Role Codes
     public static final String ROLE_CEO = "CEO";
