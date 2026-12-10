@@ -7,10 +7,11 @@ import com.bridgelabz.labone.service.LocationService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-
+import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @Tag(name = "Locations", description = "Office and remote locations")
@@ -27,7 +28,8 @@ public class LocationController {
     @Operation(summary = "Create a location")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public LocationResponse createLocation(@RequestBody LocationRequest request) {
+    @PreAuthorize(AppConstants.HAS_ROLE_LOCATION_ADMIN)
+    public LocationResponse createLocation(@Valid @RequestBody LocationRequest request) {
         return locationService.createLocation(request);
     }
 
@@ -45,13 +47,15 @@ public class LocationController {
 
     @Operation(summary = "Update a location")
     @PutMapping("/{id}")
-    public LocationResponse updateLocation(@PathVariable String id, @RequestBody LocationRequest request) {
+    @PreAuthorize(AppConstants.HAS_ROLE_LOCATION_ADMIN)
+    public LocationResponse updateLocation(@PathVariable String id, @Valid @RequestBody LocationRequest request) {
         return locationService.updateLocation(id, request);
     }
 
     @Operation(summary = "Delete a location")
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize(AppConstants.HAS_ROLE_LOCATION_ADMIN)
     public void deleteLocation(@PathVariable String id) {
         locationService.deleteLocation(id);
     }

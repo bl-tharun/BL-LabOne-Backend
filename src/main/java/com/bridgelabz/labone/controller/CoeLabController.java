@@ -7,10 +7,11 @@ import com.bridgelabz.labone.service.CoeLabService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-
+import jakarta.validation.Valid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @Tag(name = "CoE Labs", description = "Centre of Excellence labs")
@@ -27,7 +28,8 @@ public class CoeLabController {
     @Operation(summary = "Create a CoE lab")
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public CoeLabResponse createCoeLab(@RequestBody CoeLabRequest request) {
+    @PreAuthorize(AppConstants.HAS_ROLE_COE_LAB_ADMIN)
+    public CoeLabResponse createCoeLab(@Valid @RequestBody CoeLabRequest request) {
         return coeLabService.createCoeLab(request);
     }
 
@@ -45,13 +47,15 @@ public class CoeLabController {
 
     @Operation(summary = "Update a CoE lab")
     @PutMapping("/{id}")
-    public CoeLabResponse updateCoeLab(@PathVariable String id, @RequestBody CoeLabRequest request) {
+    @PreAuthorize(AppConstants.HAS_ROLE_COE_LAB_ADMIN)
+    public CoeLabResponse updateCoeLab(@PathVariable String id, @Valid @RequestBody CoeLabRequest request) {
         return coeLabService.updateCoeLab(id, request);
     }
 
     @Operation(summary = "Delete a CoE lab")
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize(AppConstants.HAS_ROLE_COE_LAB_ADMIN)
     public void deleteCoeLab(@PathVariable String id) {
         coeLabService.deleteCoeLab(id);
     }

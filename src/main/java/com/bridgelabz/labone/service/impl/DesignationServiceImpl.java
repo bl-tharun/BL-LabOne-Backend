@@ -3,15 +3,14 @@ package com.bridgelabz.labone.service.impl;
 
 import com.bridgelabz.labone.dto.response.DesignationResponse;
 import com.bridgelabz.labone.entity.Designation;
+import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.DesignationRepository;
 import com.bridgelabz.labone.service.DesignationService;
 
-import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
-import org.springframework.http.HttpStatus;
-
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collection;
 import java.util.Map;
@@ -27,18 +26,16 @@ public class DesignationServiceImpl implements DesignationService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public DesignationResponse getDesignationByCode(String code) {
-
         Designation designation = designationRepository.findById(code)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Designation not found"));
-
+                .orElseThrow(() -> new ResourceNotFoundException("Designation", code));
         return convertToResponse(designation);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Page<DesignationResponse> getAllDesignations(String q, Pageable pageable) {
-
         Page<Designation> page = (q == null || q.isBlank())
                 ? designationRepository.findAll(pageable)
                 : designationRepository.findByCodeContainingIgnoreCaseOrNameContainingIgnoreCase(q.strip(), q.strip(), pageable);
@@ -53,7 +50,6 @@ public class DesignationServiceImpl implements DesignationService {
     }
 
     private DesignationResponse convertToResponse(Designation designation) {
-
         return new DesignationResponse(
                 designation.getCode(),
                 designation.getName(),
