@@ -33,4 +33,7 @@ public interface AppUserService {
 
     /** Resolves an ACTIVE user's latest profile and §2 scope per request so promotions/deactivations apply at once. */
     MeResponse getActiveUserProfile(String id);
+
+    /** Profile of an active user for the test sign-in endpoint; writes a DEV_SIGN_IN audit row (D-49). */
+    MeResponse devSignIn(String email);
 }

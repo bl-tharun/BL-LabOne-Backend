@@ -124,6 +124,12 @@ public class AuthService {
         return issueTokens(userProfile.id());
     }
 
+    /** Issues tokens for an active test user without Google; the caller has already checked the secret (D-49). */
+    @Transactional
+    public AuthTokenResponse devSignIn(String email) {
+        return issueTokens(appUserService.devSignIn(email).id());
+    }
+
     /**
      * Exchanges a valid refresh token for a new JWT and a new refresh token; the presented one is revoked (AUTH-02).
      * A refresh token that was already revoked means it leaked or was replayed, so every active one the user has is

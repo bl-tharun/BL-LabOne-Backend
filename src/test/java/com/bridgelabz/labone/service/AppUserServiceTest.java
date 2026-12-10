@@ -612,6 +612,41 @@ class AppUserServiceTest {
         assertThat(me.scope().level()).isEqualTo("OWN");
     }
 
+    // --- test sign-in (D-49) ---
+
+    @Test
+    void devSignIn_activeUser_returnsProfileAndWritesAuditRow() {
+        user.setEmail("se-1@example.test");
+        when(appUserRepository.findByEmail("se-1@example.test")).thenReturn(Optional.of(user));
+        when(designationService.getDesignationByCode("SE"))
+                .thenReturn(new DesignationResponse("SE", "Software Engineer", (short) 20, "my_day", true, "OWN", List.of()));
+
+        MeResponse me = service.devSignIn("  SE-1@Example.test ");
+
+        assertThat(me.id()).isEqualTo("user-id");
+        verify(auditService).logAsActor(eq("user-id"), eq("DEV_SIGN_IN"), eq("app_user"), eq("user-id"),
+                eq("user-id"), anyString(), isNull(), isNull());
+    }
+
+    @Test
+    void devSignIn_inactiveUser_isRejectedWithoutAuditRow() {
+        user.setStatus("INACTIVE");
+        when(appUserRepository.findByEmail("se-1@example.test")).thenReturn(Optional.of(user));
+
+        assertThatThrownBy(() -> service.devSignIn("se-1@example.test"))
+                .isInstanceOf(org.springframework.security.authentication.DisabledException.class);
+        verifyNoInteractions(auditService);
+    }
+
+    @Test
+    void devSignIn_unknownEmail_isRejected() {
+        when(appUserRepository.findByEmail("nobody@example.test")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.devSignIn("nobody@example.test"))
+                .isInstanceOf(BadCredentialsException.class);
+        verifyNoInteractions(auditService);
+    }
+
     // --- helpers ---
 
     private AppUserRequest buildRequest(String designationCode, String managerId) {

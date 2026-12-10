@@ -108,6 +108,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.POST, AppConstants.AUTH_API + "/google").permitAll()
                         .requestMatchers(HttpMethod.POST, REFRESH_TOKEN_ENDPOINTS.toArray(String[]::new)).permitAll()
+                        .requestMatchers(HttpMethod.POST, AppConstants.DEV_SIGN_IN_API).permitAll()
                         .requestMatchers(PUBLIC_ENDPOINTS).permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2
@@ -122,6 +123,7 @@ public class SecurityConfig {
     private static BearerTokenResolver ignoreBearerOnRefreshTokenEndpoints() {
         BearerTokenResolver defaultResolver = new DefaultBearerTokenResolver();
         return request -> REFRESH_TOKEN_ENDPOINTS.contains(request.getRequestURI())
+                        || AppConstants.DEV_SIGN_IN_API.equals(request.getRequestURI())
                 ? null
                 : defaultResolver.resolve(request);
     }
@@ -136,7 +138,8 @@ public class SecurityConfig {
                 .toList();
         config.setAllowedOrigins(normalizedOrigins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept"));
+        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept",
+                AppConstants.DEV_SIGN_IN_SECRET_HEADER));
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration(AppConstants.API + "/**", config);
