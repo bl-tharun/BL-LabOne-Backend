@@ -1,5 +1,31 @@
 package com.bridgelabz.labone.service.impl;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.core.PropertyPath;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.bridgelabz.labone.constant.AuditConstants;
 import com.bridgelabz.labone.dto.request.AppUserRequest;
 import com.bridgelabz.labone.dto.request.UserSkillRequest;
 import com.bridgelabz.labone.dto.response.AppUserResponse;
@@ -17,35 +43,10 @@ import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.SkillRepository;
 import com.bridgelabz.labone.repository.UserSkillRepository;
 import com.bridgelabz.labone.service.AppUserService;
-import com.bridgelabz.labone.constant.AuditConstants;
 import com.bridgelabz.labone.service.AuditService;
 import com.bridgelabz.labone.service.CoeLabService;
 import com.bridgelabz.labone.service.DesignationService;
 import com.bridgelabz.labone.service.ScopeService;
-
-import java.time.Clock;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-import java.util.stream.Collectors;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.core.PropertyPath;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
-import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.authentication.BadCredentialsException;
-import org.springframework.security.authentication.DisabledException;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AppUserServiceImpl implements AppUserService {
@@ -67,13 +68,13 @@ public class AppUserServiceImpl implements AppUserService {
 
     @Autowired
     public AppUserServiceImpl(AppUserRepository appUserRepository,
-                              SkillRepository skillRepository,
-                              UserSkillRepository userSkillRepository,
-                              DesignationService designationService,
-                              CoeLabService coeLabService,
-                              AuditService auditService,
-                              Clock clock,
-                              ScopeService scopeService) {
+            SkillRepository skillRepository,
+            UserSkillRepository userSkillRepository,
+            DesignationService designationService,
+            CoeLabService coeLabService,
+            AuditService auditService,
+            Clock clock,
+            ScopeService scopeService) {
         this.appUserRepository = appUserRepository;
         this.skillRepository = skillRepository;
         this.userSkillRepository = userSkillRepository;
@@ -116,10 +117,9 @@ public class AppUserServiceImpl implements AppUserService {
 
     @Override
     public Page<AppUserResponse> getAllAppUsers(String q, String locationId, String coeLabId,
-                                               String designationCode, String status, String skill,
-                                               Pageable pageable) {
+            String designationCode, String status, String skill,
+            Pageable pageable) {
         ScopeContext scope = scopeService.currentScope();
-
         // The list uses @Query methods, where an unknown sort field surfaces from Hibernate as a 500.
         // Resolving it here throws PropertyReferenceException, which the handler turns into 400.
         // The resolved name is passed on because "Email" resolves here but Hibernate only knows "email".
@@ -273,7 +273,9 @@ public class AppUserServiceImpl implements AppUserService {
         List<UserSkill> toDelete = existingMap.values().stream()
                 .filter(us -> !requestedIds.contains(us.getSkillId()))
                 .collect(Collectors.toList());
-        if (!toDelete.isEmpty()) userSkillRepository.deleteAll(toDelete);
+        if (!toDelete.isEmpty()) {
+            userSkillRepository.deleteAll(toDelete);
+        }
         userSkillRepository.saveAll(toSave);
         userSkillRepository.flush();
 
@@ -369,14 +371,37 @@ public class AppUserServiceImpl implements AppUserService {
             throw new BadCredentialsException(GENERIC_ACCESS_DENIED);
         }
 
+        Instant now = Instant.now(clock);
         if (user.getGoogleSubject() == null) {
-            user.setGoogleSubject(googleSubject);
-            auditService.logAsActor(user.getId(), AuditConstants.GOOGLE_SUBJECT_BOUND, AuditConstants.ENTITY_APP_USER, user.getId(), user.getId(),
-                    "Google account first bound for: " + user.getEmail(), null, null);
+            int updated = appUserRepository.bindGoogleSubjectIfNull(
+                    user.getId(),
+                    googleSubject,
+                    now
+            );
+
+            if (updated == 1) {
+                user.setGoogleSubject(googleSubject);
+                user.setLastLoginAt(now);
+                auditService.logAsActor(user.getId(), AuditConstants.GOOGLE_SUBJECT_BOUND,
+                        AuditConstants.ENTITY_APP_USER, user.getId(), user.getId(),
+                        "Google account first bound for: " + user.getEmail(), null, null);
+                return toMeResponse(user);
+            }
+
+            AppUser refreshed = appUserRepository.findByIdForUpdate(user.getId())
+                    .orElseThrow(() -> new BadCredentialsException(GENERIC_ACCESS_DENIED));
+
+            if (!googleSubject.equals(refreshed.getGoogleSubject())) {
+                log.warn("Google sign-in rejected: subject mismatch for user id={}", user.getId());
+                throw new BadCredentialsException(GENERIC_ACCESS_DENIED);
+            }
+
+            refreshed.setLastLoginAt(now);
+            return toMeResponse(appUserRepository.save(refreshed));
         }
-        user.setLastLoginAt(Instant.now(clock));
-        AppUser savedUser = appUserRepository.save(user);
-        return toMeResponse(savedUser);
+
+        user.setLastLoginAt(now);
+        return toMeResponse(appUserRepository.save(user));
     }
 
     @Override
@@ -450,13 +475,20 @@ public class AppUserServiceImpl implements AppUserService {
 
     private static String describeScopeLevel(String scopeLevel) {
         return switch (scopeLevel.toUpperCase(Locale.ROOT)) {
-            case "ORG" -> "Whole org, all locations; system admin";
-            case "ORG_BY_LOCATION" -> "Whole org, by location";
-            case "BELOW_CTO" -> "Everyone ranked below CTO";
-            case "COE_LAB_AND_REPORTING_LINE" -> "Their CoE lab + their reporting line";
-            case "REPORTING_LINE" -> "Their reporting line";
-            case "TEAM_AND_LED_PROJECTS" -> "Their team + members of projects they lead";
-            default -> "Their own work";
+            case "ORG" ->
+                "Whole org, all locations; system admin";
+            case "ORG_BY_LOCATION" ->
+                "Whole org, by location";
+            case "BELOW_CTO" ->
+                "Everyone ranked below CTO";
+            case "COE_LAB_AND_REPORTING_LINE" ->
+                "Their CoE lab + their reporting line";
+            case "REPORTING_LINE" ->
+                "Their reporting line";
+            case "TEAM_AND_LED_PROJECTS" ->
+                "Their team + members of projects they lead";
+            default ->
+                "Their own work";
         };
     }
 
@@ -466,20 +498,27 @@ public class AppUserServiceImpl implements AppUserService {
             return new MeResponse.ScopeSummary("OWN", "Their own work", locationId, coeLabId);
         }
         return switch (designationCode.toUpperCase(Locale.ROOT)) {
-            case "CEO" -> new MeResponse.ScopeSummary(
-                    "ORG", "Whole org, all locations; system admin", locationId, coeLabId);
-            case "COO" -> new MeResponse.ScopeSummary(
-                    "ORG_BY_LOCATION", "Whole org, by location", locationId, coeLabId);
-            case "CTO" -> new MeResponse.ScopeSummary(
-                    "BELOW_CTO", "Everyone ranked below CTO", locationId, coeLabId);
-            case "COE_HEAD", "ASST_PRACTICE_HEAD" -> new MeResponse.ScopeSummary(
-                    "COE_LAB_AND_REPORTING_LINE", "Their CoE lab + their reporting line", locationId, coeLabId);
-            case "ENG_LEAD" -> new MeResponse.ScopeSummary(
-                    "REPORTING_LINE", "Their reporting line", locationId, coeLabId);
-            case "MODULE_LEAD" -> new MeResponse.ScopeSummary(
-                    "TEAM_AND_LED_PROJECTS", "Their team + members of projects they lead", locationId, coeLabId);
-            default -> new MeResponse.ScopeSummary(
-                    "OWN", "Their own work", locationId, coeLabId);
+            case "CEO" ->
+                new MeResponse.ScopeSummary(
+                "ORG", "Whole org, all locations; system admin", locationId, coeLabId);
+            case "COO" ->
+                new MeResponse.ScopeSummary(
+                "ORG_BY_LOCATION", "Whole org, by location", locationId, coeLabId);
+            case "CTO" ->
+                new MeResponse.ScopeSummary(
+                "BELOW_CTO", "Everyone ranked below CTO", locationId, coeLabId);
+            case "COE_HEAD", "ASST_PRACTICE_HEAD" ->
+                new MeResponse.ScopeSummary(
+                "COE_LAB_AND_REPORTING_LINE", "Their CoE lab + their reporting line", locationId, coeLabId);
+            case "ENG_LEAD" ->
+                new MeResponse.ScopeSummary(
+                "REPORTING_LINE", "Their reporting line", locationId, coeLabId);
+            case "MODULE_LEAD" ->
+                new MeResponse.ScopeSummary(
+                "TEAM_AND_LED_PROJECTS", "Their team + members of projects they lead", locationId, coeLabId);
+            default ->
+                new MeResponse.ScopeSummary(
+                "OWN", "Their own work", locationId, coeLabId);
         };
     }
 
