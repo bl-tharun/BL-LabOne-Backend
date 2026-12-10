@@ -1,0 +1,11 @@
+# Render production (D-32).
+logging:
+  structured:
+    format:
+      console: ecs         # JSON logs (NFR-12)
+
+springdoc:
+  api-docs:
+    enabled: false         # don't publish the API description in production
+  swagger-ui:
+    enabled: false
