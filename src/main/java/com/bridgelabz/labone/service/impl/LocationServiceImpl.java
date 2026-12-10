@@ -8,6 +8,7 @@ import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.CoeLabRepository;
 import com.bridgelabz.labone.repository.LocationRepository;
+import com.bridgelabz.labone.constant.AuditConstants;
 import com.bridgelabz.labone.service.AuditService;
 import com.bridgelabz.labone.service.LocationService;
 
@@ -59,7 +60,7 @@ public class LocationServiceImpl implements LocationService {
         location.setKind(kind);
 
         LocationResponse response = convertToResponse(locationRepository.save(location));
-        auditService.log("CREATE", "location", response.getId(), null,
+        auditService.log(AuditConstants.CREATE, AuditConstants.ENTITY_LOCATION, response.getId(), null,
                 "Location created: " + response.getCode(), null, response);
         return response;
     }
@@ -107,7 +108,7 @@ public class LocationServiceImpl implements LocationService {
         location.setKind(kind);
 
         LocationResponse after = convertToResponse(locationRepository.save(location));
-        auditService.log("UPDATE", "location", id, null,
+        auditService.log(AuditConstants.UPDATE, AuditConstants.ENTITY_LOCATION, id, null,
                 "Location updated: " + after.getCode(), before, after);
         return after;
     }
@@ -132,7 +133,7 @@ public class LocationServiceImpl implements LocationService {
 
         LocationResponse before = convertToResponse(location);
         locationRepository.delete(location);
-        auditService.log("DELETE", "location", id, null,
+        auditService.log(AuditConstants.DELETE, AuditConstants.ENTITY_LOCATION, id, null,
                 "Location deleted: " + location.getCode(), before, null);
     }
 

@@ -26,7 +26,9 @@ spring:
 
 server:
   port: ${PORT:8080}       # Render sets PORT
-  forward-headers-strategy: framework   # client IP from Render's X-Forwarded-For, not the proxy's address
+  # Tomcat reads X-Forwarded-For from the right and trusts only private-network proxies, so callers can't fake the
+  # client IP stored in audit_log (the left-most value is client-controlled).
+  forward-headers-strategy: native
 
 logging:
   pattern:

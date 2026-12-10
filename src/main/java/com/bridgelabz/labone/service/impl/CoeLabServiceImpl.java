@@ -13,6 +13,7 @@ import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.CoeLabRepository;
 import com.bridgelabz.labone.repository.LocationRepository;
+import com.bridgelabz.labone.constant.AuditConstants;
 import com.bridgelabz.labone.service.AuditService;
 import com.bridgelabz.labone.service.CoeLabService;
 import com.bridgelabz.labone.service.ScopeService;
@@ -82,7 +83,7 @@ public class CoeLabServiceImpl implements CoeLabService {
         coeLab.setHeadUser(headUser);
 
         CoeLabResponse response = convertToResponse(coeLabRepository.save(coeLab));
-        auditService.log("CREATE", "coe_lab", response.getId(), null,
+        auditService.log(AuditConstants.CREATE, AuditConstants.ENTITY_COE_LAB, response.getId(), null,
                 "CoeLab created: " + response.getCode(), null, response);
         return response;
     }
@@ -142,7 +143,7 @@ public class CoeLabServiceImpl implements CoeLabService {
         coeLab.setHeadUser(headUser);
 
         CoeLabResponse after = convertToResponse(coeLabRepository.save(coeLab));
-        auditService.log("UPDATE", "coe_lab", id, null,
+        auditService.log(AuditConstants.UPDATE, AuditConstants.ENTITY_COE_LAB, id, null,
                 "CoeLab updated: " + after.getCode(), before, after);
         return after;
     }
@@ -167,7 +168,7 @@ public class CoeLabServiceImpl implements CoeLabService {
 
         CoeLabResponse before = convertToResponse(coeLab);
         coeLabRepository.delete(coeLab);
-        auditService.log("DELETE", "coe_lab", id, null,
+        auditService.log(AuditConstants.DELETE, AuditConstants.ENTITY_COE_LAB, id, null,
                 "CoeLab deleted: " + coeLab.getCode(), before, null);
     }
 

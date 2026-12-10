@@ -17,6 +17,7 @@ import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.SkillRepository;
 import com.bridgelabz.labone.repository.UserSkillRepository;
 import com.bridgelabz.labone.service.AppUserService;
+import com.bridgelabz.labone.constant.AuditConstants;
 import com.bridgelabz.labone.service.AuditService;
 import com.bridgelabz.labone.service.CoeLabService;
 import com.bridgelabz.labone.service.DesignationService;
@@ -108,7 +109,7 @@ public class AppUserServiceImpl implements AppUserService {
         }
 
         AppUserResponse response = loadAndConvertToResponse(appUserRepository.save(appUser));
-        auditService.log("CREATE", "app_user", response.getId(), response.getId(),
+        auditService.log(AuditConstants.CREATE, AuditConstants.ENTITY_APP_USER, response.getId(), response.getId(),
                 "User created: " + response.getEmail(), null, response);
         return response;
     }
@@ -201,7 +202,7 @@ public class AppUserServiceImpl implements AppUserService {
         }
 
         AppUserResponse after = loadAndConvertToResponse(appUserRepository.save(appUser));
-        auditService.log("UPDATE", "app_user", id, id,
+        auditService.log(AuditConstants.UPDATE, AuditConstants.ENTITY_APP_USER, id, id,
                 "User updated: " + after.getEmail(), before, after);
         return after;
     }
@@ -226,7 +227,7 @@ public class AppUserServiceImpl implements AppUserService {
         AppUserResponse before = loadAndConvertToResponse(appUser);
         appUser.setStatus(status);
         AppUserResponse after = loadAndConvertToResponse(appUserRepository.save(appUser));
-        auditService.log("UPDATE_STATUS", "app_user", id, id,
+        auditService.log(AuditConstants.UPDATE_STATUS, AuditConstants.ENTITY_APP_USER, id, id,
                 "Status changed from " + before.getStatus() + " to " + status, before, after);
         return after;
     }
@@ -277,7 +278,7 @@ public class AppUserServiceImpl implements AppUserService {
         userSkillRepository.flush();
 
         AppUserResponse after = loadAndConvertToResponse(appUser);
-        auditService.log("UPDATE_SKILLS", "app_user", id, id,
+        auditService.log(AuditConstants.UPDATE_SKILLS, AuditConstants.ENTITY_APP_USER, id, id,
                 "Skills updated for: " + appUser.getEmail(), before, after);
         return after;
     }
@@ -309,7 +310,7 @@ public class AppUserServiceImpl implements AppUserService {
         AppUserResponse before = loadAndConvertToResponse(appUser);
         userSkillRepository.deleteByUserId(id);
         appUserRepository.delete(appUser);
-        auditService.log("DELETE", "app_user", id, id,
+        auditService.log(AuditConstants.DELETE, AuditConstants.ENTITY_APP_USER, id, id,
                 "User deleted: " + appUser.getEmail(), before, null);
     }
 
@@ -370,7 +371,7 @@ public class AppUserServiceImpl implements AppUserService {
 
         if (user.getGoogleSubject() == null) {
             user.setGoogleSubject(googleSubject);
-            auditService.logAsActor(user.getId(), "GOOGLE_SUBJECT_BOUND", "app_user", user.getId(), user.getId(),
+            auditService.logAsActor(user.getId(), AuditConstants.GOOGLE_SUBJECT_BOUND, AuditConstants.ENTITY_APP_USER, user.getId(), user.getId(),
                     "Google account first bound for: " + user.getEmail(), null, null);
         }
         user.setLastLoginAt(Instant.now(clock));

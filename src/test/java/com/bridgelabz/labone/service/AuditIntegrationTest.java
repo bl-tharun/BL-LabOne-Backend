@@ -98,6 +98,20 @@ class AuditIntegrationTest extends IntegrationTest {
     }
 
     @Test
+    void deletingUserWhoSignedInAlsoDeletesTheirRefreshTokens() {
+        String id = appUserService.createAppUser(userRequest("audit.signed.in." + suffix + "@bridgelabz.com")).getId();
+        jdbc.update("INSERT INTO refresh_token (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)",
+                UUID.randomUUID().toString(), id, "a".repeat(32) + suffix + "b".repeat(24),
+                java.sql.Timestamp.from(java.time.Instant.now().plusSeconds(3600)));
+
+        appUserService.deleteAppUser(id);
+
+        assertThat(appUserRepository.existsById(id)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM refresh_token WHERE user_id = ?", Integer.class, id))
+                .isZero();
+    }
+
+    @Test
     void coeLabWritesRecordOneAuditRowEach() {
         CoeLabResponse created = coeLabService.createCoeLab(coeLabRequest("Audit Lab " + suffix));
         String id = created.getId();
