@@ -14,13 +14,10 @@ import com.bridgelabz.labone.entity.UserSkill;
 import com.bridgelabz.labone.exception.BusinessRuleException;
 import com.bridgelabz.labone.exception.ConflictException;
 import com.bridgelabz.labone.exception.ResourceNotFoundException;
-import com.bridgelabz.labone.repository.AppUserRepository;
-import com.bridgelabz.labone.repository.CoeLabRepository;
-import com.bridgelabz.labone.repository.DesignationRepository;
-import com.bridgelabz.labone.repository.SkillRepository;
-import com.bridgelabz.labone.repository.UserSkillRepository;
+import com.bridgelabz.labone.repository.*;
 import com.bridgelabz.labone.service.AppUserService;
 import com.bridgelabz.labone.service.DesignationService;
+<<<<<<< Updated upstream
 import com.bridgelabz.labone.service.ScopeService;
 
 import java.time.Clock;
@@ -33,6 +30,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+=======
+>>>>>>> Stashed changes
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -46,6 +45,11 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 public class AppUserServiceImpl implements AppUserService {
@@ -113,10 +117,15 @@ public class AppUserServiceImpl implements AppUserService {
 
     @Override
     public Page<AppUserResponse> getAllAppUsers(String q, String locationId, String coeLabId,
+<<<<<<< Updated upstream
                                                String designationCode, String status, String skill,
                                                Pageable pageable) {
         ScopeContext scope = scopeService.currentScope();
 
+=======
+                                                String designationCode, String status, String skill,
+                                                Pageable pageable) {
+>>>>>>> Stashed changes
         // The list uses @Query methods, where an unknown sort field surfaces from Hibernate as a 500.
         // Resolving it here throws PropertyReferenceException, which the handler turns into 400.
         // The resolved name is passed on because "Email" resolves here but Hibernate only knows "email".
@@ -205,7 +214,7 @@ public class AppUserServiceImpl implements AppUserService {
                 if (reportDesig != null && newDesig.getRank() <= reportDesig.getRank()) {
                     throw new BusinessRuleException(
                             "Cannot change designation: direct report " + report.getFullName()
-                            + " (" + report.getDesignationCode() + ") would rank at or above the new designation");
+                                    + " (" + report.getDesignationCode() + ") would rank at or above the new designation");
                 }
             }
         }
@@ -338,13 +347,35 @@ public class AppUserServiceImpl implements AppUserService {
             throw new BadCredentialsException(GENERIC_ACCESS_DENIED);
         }
 
+        Instant now = Instant.now(clock);
         if (user.getGoogleSubject() == null) {
             // TODO(BLO-20): emit an audit_log entry when google_subject is first bound (NFR-06).
-            user.setGoogleSubject(googleSubject);
+            int updated = appUserRepository.bindGoogleSubjectIfNull(
+                    user.getId(),
+                    googleSubject,
+                    now
+            );
+
+            if (updated == 1) {
+                user.setGoogleSubject(googleSubject);
+                user.setLastLoginAt(now);
+                return toMeResponse(user);
+            }
+
+            AppUser refreshed = appUserRepository.findById(user.getId())
+                    .orElseThrow(() -> new BadCredentialsException(GENERIC_ACCESS_DENIED));
+
+            if (!googleSubject.equals(refreshed.getGoogleSubject())) {
+                log.warn("Google sign-in rejected: subject mismatch for user id={}", user.getId());
+                throw new BadCredentialsException(GENERIC_ACCESS_DENIED);
+            }
+
+            refreshed.setLastLoginAt(now);
+            return toMeResponse(appUserRepository.save(refreshed));
         }
-        user.setLastLoginAt(Instant.now(clock));
-        AppUser savedUser = appUserRepository.save(user);
-        return toMeResponse(savedUser);
+
+        user.setLastLoginAt(now);
+        return toMeResponse(appUserRepository.save(user));
     }
 
     @Override
@@ -528,7 +559,7 @@ public class AppUserServiceImpl implements AppUserService {
         List<UserSkill> userSkills = userSkillRepository.findByUserId(appUser.getId());
         Map<Short, Skill> skillMap = userSkills.isEmpty() ? Map.of()
                 : skillRepository.findAllById(userSkills.stream().map(UserSkill::getSkillId).collect(Collectors.toList()))
-                        .stream().collect(Collectors.toMap(Skill::getId, s -> s));
+                .stream().collect(Collectors.toMap(Skill::getId, s -> s));
         return convertToResponse(appUser, userSkills, skillMap);
     }
 

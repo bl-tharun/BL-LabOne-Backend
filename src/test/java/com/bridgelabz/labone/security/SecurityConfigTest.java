@@ -3,6 +3,10 @@ package com.bridgelabz.labone.security;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+<<<<<<< Updated upstream
+=======
+import static org.mockito.ArgumentMatchers.eq;
+>>>>>>> Stashed changes
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
@@ -158,6 +162,8 @@ class SecurityConfigTest {
                 .thenReturn(Optional.of(activeEngineer));
         when(appUserRepository.findById("user-uuid-001"))
                 .thenReturn(Optional.of(activeEngineer));
+        when(appUserRepository.bindGoogleSubjectIfNull(eq("user-uuid-001"), anyString(), any(Instant.class)))
+                .thenAnswer(invocation -> activeEngineer.getGoogleSubject() == null ? 1 : 0);
         when(appUserRepository.save(any(AppUser.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 

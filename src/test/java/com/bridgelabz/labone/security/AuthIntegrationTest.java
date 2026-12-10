@@ -1,8 +1,5 @@
 package com.bridgelabz.labone.security;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-
 import com.bridgelabz.labone.IntegrationTest;
 import com.bridgelabz.labone.dto.request.AppUserRequest;
 import com.bridgelabz.labone.dto.response.AppUserResponse;
@@ -14,9 +11,20 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Verifies mixed-case email creation, Google sign-in, google_subject binding, and active-status checks on TiDB.
@@ -82,5 +90,66 @@ class AuthIntegrationTest extends IntegrationTest {
             }
             appUserRepository.deleteById(ceo.getId());
         }
+
+
+    }
+
+    @Test
+    void concurrentFirstLoginCannotBindDifferentGoogleSubjects() throws Exception {
+        AppUserRequest request = new AppUserRequest();
+        request.setEmail("Concurrent.Auth@BridgeLabz.com");
+        request.setFullName("Concurrent Auth User");
+        request.setDesignationCode("SE");
+        AppUserResponse created = appUserService.createAppUser(request);
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch readyLatch = new CountDownLatch(2);
+            CountDownLatch startLatch = new CountDownLatch(1);
+
+            Future<AttemptResult> first = executor.submit(() ->
+                    attemptGoogleLogin(created.getEmail(), "google-sub-race-1", readyLatch, startLatch));
+            Future<AttemptResult> second = executor.submit(() ->
+                    attemptGoogleLogin(created.getEmail(), "google-sub-race-2", readyLatch, startLatch));
+
+            assertThat(readyLatch.await(5, TimeUnit.SECONDS)).isTrue();
+            startLatch.countDown();
+
+            List<AttemptResult> results = List.of(
+                    first.get(15, TimeUnit.SECONDS),
+                    second.get(15, TimeUnit.SECONDS)
+            );
+
+            List<AttemptResult> successes = results.stream().filter(r -> r.profile() != null).toList();
+            List<AttemptResult> failures = results.stream().filter(r -> r.error() != null).toList();
+
+            assertThat(successes).hasSize(1);
+            assertThat(failures).hasSize(1);
+            assertThat(successes.get(0).profile().id()).isEqualTo(created.getId());
+            assertThat(failures.get(0).error())
+                    .isInstanceOf(BadCredentialsException.class)
+                    .hasMessage("You don't have access to LabOne");
+
+            AppUser persisted = appUserRepository.findById(created.getId()).orElseThrow();
+            assertThat(persisted.getGoogleSubject()).isEqualTo(successes.get(0).subject());
+        } finally {
+            executor.shutdownNow();
+            appUserRepository.deleteById(created.getId());
+        }
+    }
+
+    private AttemptResult attemptGoogleLogin(
+            String email, String subject, CountDownLatch readyLatch, CountDownLatch startLatch) {
+        readyLatch.countDown();
+        try {
+            startLatch.await();
+            MeResponse profile = appUserService.authenticateGoogleUser(email, subject);
+            return new AttemptResult(subject, profile, null);
+        } catch (Throwable ex) {
+            return new AttemptResult(subject, null, ex);
+        }
+    }
+
+    private record AttemptResult(String subject, MeResponse profile, Throwable error) {
     }
 }
