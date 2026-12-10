@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
@@ -45,7 +46,7 @@ public class AppUserController {
             @RequestParam(required = false) String designationCode,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String skill,
-            Pageable pageable) {
+            @ParameterObject Pageable pageable) {
         return new PagedModel<>(appUserService.getAllAppUsers(q, locationId, coeLabId, designationCode, status, skill, pageable));
     }
 

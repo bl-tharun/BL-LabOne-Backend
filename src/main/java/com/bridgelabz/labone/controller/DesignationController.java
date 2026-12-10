@@ -6,6 +6,7 @@ import com.bridgelabz.labone.service.DesignationService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springdoc.core.annotations.ParameterObject;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PagedModel;
@@ -26,7 +27,7 @@ public class DesignationController {
     @Operation(summary = "List designations with optional search and pagination")
     @GetMapping
     public PagedModel<DesignationResponse> getAllDesignations(@RequestParam(required = false) String q,
-            Pageable pageable) {
+            @ParameterObject Pageable pageable) {
         return new PagedModel<>(designationService.getAllDesignations(q, pageable));
     }
 

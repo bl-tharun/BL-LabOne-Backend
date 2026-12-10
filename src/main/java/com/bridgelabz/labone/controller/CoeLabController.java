@@ -8,6 +8,7 @@ import com.bridgelabz.labone.service.CoeLabService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
@@ -35,7 +36,7 @@ public class CoeLabController {
 
     @Operation(summary = "List CoE labs with optional search and pagination")
     @GetMapping
-    public PagedModel<CoeLabResponse> getAllCoeLabs(@RequestParam(required = false) String q, Pageable pageable) {
+    public PagedModel<CoeLabResponse> getAllCoeLabs(@RequestParam(required = false) String q, @ParameterObject Pageable pageable) {
         return new PagedModel<>(coeLabService.getAllCoeLabs(q, pageable));
     }
 
