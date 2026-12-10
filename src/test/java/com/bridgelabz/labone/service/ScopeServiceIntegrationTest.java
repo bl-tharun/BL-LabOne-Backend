@@ -1,32 +1,12 @@
 package com.bridgelabz.labone.service;
 
-import java.time.Duration;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import java.util.UUID;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
-import org.springframework.security.oauth2.jwt.JwsHeader;
-import org.springframework.security.oauth2.jwt.JwtClaimsSet;
-import org.springframework.security.oauth2.jwt.JwtEncoder;
-import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
-import org.springframework.test.web.servlet.MockMvc;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.context.WebApplicationContext;
 
 import com.bridgelabz.labone.IntegrationTest;
 import com.bridgelabz.labone.constant.AppConstants;
@@ -36,10 +16,28 @@ import com.bridgelabz.labone.entity.Designation;
 import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.DesignationRepository;
+import java.time.Duration;
+import java.time.Instant;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 
 /**
- * Integration tests for {@link ScopeService} and V3 designation
- * scope/permissions on real TiDB (BLO-10).
+ * Integration tests for {@link ScopeService} and V3 designation scope/permissions on real TiDB (BLO-10).
  */
 class ScopeServiceIntegrationTest extends IntegrationTest {
 
@@ -111,7 +109,6 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
         try {
             AppUser ceo = saveUser("ceo-" + runTag + "@example.com", "Test CEO", "CEO", LOC_BLR, null, null, createdUserIds);
             AppUser coo = saveUser("coo-" + runTag + "@example.com", "Test COO", "COO", LOC_BLR, null, null, createdUserIds);
-            AppUser seBlr = saveUser("se-blr-" + runTag + "@example.com", "Test BLR SE", "SE", LOC_BLR, null, null, createdUserIds);
             AppUser coeHeadCht = saveUser("coe-head-cht-" + runTag + "@example.com", "Test CoE Head", "COE_HEAD", LOC_CHT, COE_CHT, null, createdUserIds);
             AppUser engLeadCht = saveUser("eng-lead-cht-" + runTag + "@example.com", "Test Eng Lead", "ENG_LEAD", LOC_CHT, COE_CHT, coeHeadCht.getId(), createdUserIds);
             AppUser seChtReport = saveUser("se-cht-report-" + runTag + "@example.com", "Test SE Report", "SE", LOC_CHT, COE_CHT, engLeadCht.getId(), createdUserIds);
@@ -121,13 +118,13 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
 
             jdbcTemplate.update(
                     "INSERT INTO project (id, name, type, coe_lab_id, lead_id, status, start_date, end_date, created_by) "
-                    + "VALUES (?, ?, 'INTERNAL', ?, ?, 'ACTIVE', '2026-01-01', '2026-12-31', ?)",
+                            + "VALUES (?, ?, 'INTERNAL', ?, ?, 'ACTIVE', '2026-01-01', '2026-12-31', ?)",
                     ledProjectId, "Scope IT Project " + runTag, COE_SRM, moduleLeadSrm.getId(), ceo.getId());
             projectCreated = true;
 
             jdbcTemplate.update(
                     "INSERT INTO project_member (project_id, user_id, role, planned_hours_week, added_by) "
-                    + "VALUES (?, ?, 'Developer', 20, ?)",
+                            + "VALUES (?, ?, 'Developer', 20, ?)",
                     ledProjectId, seSrmMember.getId(), moduleLeadSrm.getId());
 
             // 1. CEO: ORG scope -> orgWide=true, can access any user
@@ -221,12 +218,12 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
             String ctoToken = bearerFor(cto.getId());
 
             mockMvc.perform(get(AppConstants.APP_USER_API + "/" + se.getId())
-                    .header("Authorization", "Bearer " + ctoToken))
+                            .header("Authorization", "Bearer " + ctoToken))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.id").value(se.getId()));
 
             mockMvc.perform(get(AppConstants.APP_USER_API + "/" + ceo.getId())
-                    .header("Authorization", "Bearer " + ctoToken))
+                            .header("Authorization", "Bearer " + ctoToken))
                     .andExpect(status().isNotFound());
         } finally {
             if (!createdUserIds.isEmpty()) {
