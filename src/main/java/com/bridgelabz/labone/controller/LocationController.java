@@ -5,6 +5,7 @@ import com.bridgelabz.labone.dto.request.LocationRequest;
 import com.bridgelabz.labone.dto.response.LocationResponse;
 import com.bridgelabz.labone.service.LocationService;
 
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
@@ -28,7 +29,7 @@ public class LocationController {
 
     // Paged and searchable (D-39): ?q=&page=0&size=25&sort=name,asc
     @GetMapping
-    public PagedModel<LocationResponse> getAllLocations(@RequestParam(required = false) String q, Pageable pageable) {
+    public PagedModel<LocationResponse> getAllLocations(@RequestParam(required = false) String q, @ParameterObject Pageable pageable) {
         return new PagedModel<>(locationService.getAllLocations(q, pageable));
     }
 

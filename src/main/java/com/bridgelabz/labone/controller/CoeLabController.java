@@ -5,6 +5,7 @@ import com.bridgelabz.labone.dto.request.CoeLabRequest;
 import com.bridgelabz.labone.dto.response.CoeLabResponse;
 import com.bridgelabz.labone.service.CoeLabService;
 
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
@@ -28,7 +29,7 @@ public class CoeLabController {
 
     // Paged and searchable (D-39): ?q=&page=0&size=25&sort=name,asc
     @GetMapping
-    public PagedModel<CoeLabResponse> getAllCoeLabs(@RequestParam(required = false) String q, Pageable pageable) {
+    public PagedModel<CoeLabResponse> getAllCoeLabs(@RequestParam(required = false) String q, @ParameterObject Pageable pageable) {
         return new PagedModel<>(coeLabService.getAllCoeLabs(q, pageable));
     }
 
