@@ -1,15 +1,46 @@
+
 package com.bridgelabz.labone.constant;
 
 import java.time.ZoneId;
 
 public final class AppConstants {
 
-    public static final String API_V1 = "/api/v1";
+    // API Version
+    public static final String API = "/api/v1";
 
-    /** Dates are stored in UTC and shown in IST (NFR-10). */
+    // API Paths
+    public static final String AUTH_API = API + "/auth";
+    public static final String ME_API = API + "/me";
+    public static final String APP_USER_API = API + "/users";
+    public static final String DESIGNATION_API = API + "/designations";
+    public static final String LOCATION_API = API + "/locations";
+    public static final String COE_LAB_API = API + "/coe-labs";
+    // Test sign-in for frontend and QA, off in prod (D-49).
+    public static final String DEV_SIGN_IN_API = AUTH_API + "/dev-sign-in";
+    public static final String DEV_SIGN_IN_SECRET_HEADER = "X-Dev-Sign-In-Secret";
+
+    // Designation / Role Codes
+    public static final String ROLE_CEO = "CEO";
+    public static final String ROLE_COO = "COO";
+    public static final String ROLE_CTO = "CTO";
+    public static final String ROLE_COE_HEAD = "COE_HEAD";
+
+    // Role-based @PreAuthorize expressions
+    // TODO: use designation permission (BLO-10)
+    public static final String HAS_ROLE_LOCATION_ADMIN =
+            "hasAnyRole('" + ROLE_CEO + "', '" + ROLE_COO + "')";
+    // TODO: use designation permission (BLO-10)
+    public static final String HAS_ROLE_COE_LAB_ADMIN =
+            "hasAnyRole('" + ROLE_CEO + "', '" + ROLE_CTO + "')";
+
+    /**
+     * Dates are stored in UTC and shown in IST (NFR-10).
+     */
     public static final ZoneId ZONE_IST = ZoneId.of("Asia/Kolkata");
 
-    /** Daily timesheet target for everyone (D-22). */
+    /**
+     * Daily timesheet target for everyone (D-22).
+     */
     public static final int DAILY_TARGET_MINUTES = 7 * 60;
 
     private AppConstants() {

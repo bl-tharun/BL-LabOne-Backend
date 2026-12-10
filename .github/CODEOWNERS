@@ -7,11 +7,10 @@
 *                                      @bl-tharun @BL-Chirag @BL-Eswarraj @BL-Balakalidass @BL-Mugilan
 
 # Database migrations: lead + migration owner (BLO-06)
-/src/main/resources/db/migration/      @bl-tharun @BL-Chirag
+/src/main/resources/db/migration/      @bl-tharun @BL-Eswarraj
 
 # Lead only: access control, audit, build, CI and project rules
-/src/main/java/**/auth/                @bl-tharun
-/src/main/java/**/audit/               @bl-tharun
+/src/main/java/**/security/            @bl-tharun
 /pom.xml                               @bl-tharun
 /.github/                              @bl-tharun
 /CLAUDE.md                             @bl-tharun

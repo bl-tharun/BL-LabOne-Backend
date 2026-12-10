@@ -1,28 +1,31 @@
 package com.bridgelabz.labone;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.bridgelabz.labone.repository.CoeLabRepository;
+import com.bridgelabz.labone.repository.DesignationRepository;
+import com.bridgelabz.labone.repository.LocationRepository;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.tidb.TiDBContainer;
+import org.springframework.beans.factory.annotation.Autowired;
 
-@SpringBootTest
-@Testcontainers(disabledWithoutDocker = true)
-class LabOneApplicationTests {
+/** The app starts on TiDB: V1 applies, Hibernate's schema check passes, and the reference data reads back. */
+class LabOneApplicationTests extends IntegrationTest {
 
-    @Container
-    static final TiDBContainer TIDB = new TiDBContainer("pingcap/tidb:v8.5.7");
+    @Autowired
+    DesignationRepository designations;
 
-    @DynamicPropertySource
-    static void datasource(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", TIDB::getJdbcUrl);
-        registry.add("spring.datasource.username", TIDB::getUsername);
-        registry.add("spring.datasource.password", TIDB::getPassword);
-    }
+    @Autowired
+    LocationRepository locations;
+
+    @Autowired
+    CoeLabRepository coeLabs;
 
     @Test
-    void contextLoads() {
+    void migrationsApplyAndReferenceDataLoads() {
+        assertThat(designations.findById("CEO")).get()
+                .satisfies(ceo -> assertThat(ceo.getRank()).isEqualTo((short) 100));
+        assertThat(designations.count()).isEqualTo(10);
+        assertThat(locations.count()).isEqualTo(5);
+        assertThat(coeLabs.findAll()).extracting("code").containsExactlyInAnyOrder("CHT-COE", "SRM-COE", "GLA-COE");
     }
 }
