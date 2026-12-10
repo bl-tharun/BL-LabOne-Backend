@@ -1,5 +1,0 @@
-# Render staging (D-32).
-logging:
-  structured:
-    format:
-      console: ecs         # JSON logs (NFR-12)
