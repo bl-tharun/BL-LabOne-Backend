@@ -89,8 +89,9 @@ public class AppUserServiceImpl implements AppUserService {
     public AppUserResponse createAppUser(AppUserRequest request) {
         ScopeContext scope = scopeService.currentScope();
         requireManagePeoplePermission(scope);
-        validateDesignationExists(request.getDesignationCode());
-        requireActOnRank(scope, request.getDesignationCode());
+        String designationCode = normalizeDesignationCode(request.getDesignationCode());
+        validateDesignationExists(designationCode);
+        requireActOnRank(scope, designationCode);
         if (!scope.orgWide()) {
             requireCoELabWriteAccess(scope, request.getCoeLabId());
             if (request.getManagerId() != null && !scopeService.canAccessUser(scope, request.getManagerId())) {
@@ -175,9 +176,10 @@ public class AppUserServiceImpl implements AppUserService {
         requireManagePeoplePermission(scope);
 
         AppUser appUser = findOrThrow(id);
-        validateDesignationExists(request.getDesignationCode());
+        String designationCode = normalizeDesignationCode(request.getDesignationCode());
+        validateDesignationExists(designationCode);
         requireActOnRank(scope, appUser.getDesignationCode());
-        requireActOnRank(scope, request.getDesignationCode());
+        requireActOnRank(scope, designationCode);
         if (!scope.orgWide()) {
             requireCoELabWriteAccess(scope, appUser.getCoeLabId());
             requireCoELabWriteAccess(scope, request.getCoeLabId());
@@ -441,7 +443,7 @@ public class AppUserServiceImpl implements AppUserService {
             throw new BusinessRuleException("Designation code is required");
         }
         try {
-            designationService.getDesignationByCode(designationCode.strip());
+            designationService.getDesignationByCode(designationCode);
         } catch (ResourceNotFoundException ex) {
             throw new BusinessRuleException("Designation not found: " + designationCode);
         }
@@ -500,6 +502,10 @@ public class AppUserServiceImpl implements AppUserService {
         return email == null ? null : email.strip().toLowerCase(Locale.ROOT);
     }
 
+    private static String normalizeDesignationCode(String designationCode) {
+        return designationCode == null ? null : designationCode.strip();
+    }
+
     private Skill createSkill(String name) {
         Skill skill = new Skill(name);
         skill.setId((short) skillRepository.nextId());
@@ -515,7 +521,7 @@ public class AppUserServiceImpl implements AppUserService {
     private void mapRequestToEntity(AppUserRequest request, AppUser appUser) {
         appUser.setEmail(normalizeEmail(request.getEmail()));
         appUser.setFullName(request.getFullName());
-        appUser.setDesignationCode(request.getDesignationCode());
+        appUser.setDesignationCode(normalizeDesignationCode(request.getDesignationCode()));
         appUser.setLocationId(request.getLocationId());
         appUser.setCoeLabId(request.getCoeLabId());
         appUser.setBaseCode(request.getBaseCode());
