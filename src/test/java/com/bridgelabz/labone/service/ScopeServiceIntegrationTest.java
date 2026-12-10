@@ -34,13 +34,17 @@ import org.springframework.web.context.WebApplicationContext;
  * Integration tests for {@link ScopeService} and V3 designation scope/permissions on real TiDB (BLO-10).
  */
 class ScopeServiceIntegrationTest extends IntegrationTest {
+
     private static final String LOC_BLR = "e11d9569-f075-11f1-95c0-d6fb7ec8ddca";
     private static final String LOC_CHT = "e11d9aee-f075-11f1-95c0-d6fb7ec8ddca";
     private static final String LOC_SRM = "e11d9b11-f075-11f1-95c0-d6fb7ec8ddca";
+
     private static final String COE_CHT = "2e85e267-f07c-11f1-83a0-0630e78fb6d3";
     private static final String COE_SRM = "2e85e83b-f07c-11f1-83a0-0630e78fb6d3";
+
     @Autowired
     private ScopeService scopeService;
+
     @Autowired
     private DesignationRepository designationRepository;
 
