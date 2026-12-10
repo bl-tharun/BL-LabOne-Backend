@@ -1,6 +1,8 @@
 package com.bridgelabz.labone.repository;
 
-import com.bridgelabz.labone.entity.AppUser;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -9,9 +11,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
-import java.util.Collection;
-import java.util.List;
-import java.util.Optional;
+import com.bridgelabz.labone.entity.AppUser;
 
 @Repository
 public interface AppUserRepository extends JpaRepository<AppUser, String> {
@@ -35,6 +35,13 @@ public interface AppUserRepository extends JpaRepository<AppUser, String> {
             WHERE d.rank < :rank
             """)
     List<String> findUserIdsByDesignationRankLessThan(@Param("rank") short rank);
+
+    @Query("""
+            SELECT u.id FROM AppUser u
+            WHERE u.locationId = :locationId
+              AND LOWER(u.status) = 'active'
+            """)
+    List<String> findActiveUserIdsByLocationId(@Param("locationId") String locationId);
 
     default Page<AppUser> findWithFilters(
             String q,

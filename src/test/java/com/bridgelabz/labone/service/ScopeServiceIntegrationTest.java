@@ -1,12 +1,25 @@
 package com.bridgelabz.labone.service;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import org.springframework.test.web.servlet.MockMvc;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 
 import com.bridgelabz.labone.IntegrationTest;
 import com.bridgelabz.labone.constant.AppConstants;
@@ -17,21 +30,10 @@ import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.DesignationRepository;
 import com.bridgelabz.labone.security.AuthService;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import java.util.UUID;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.context.WebApplicationContext;
 
 /**
- * Integration tests for {@link ScopeService} and V3 designation scope/permissions on real TiDB (BLO-10).
+ * Integration tests for {@link ScopeService} and V3 designation
+ * scope/permissions on real TiDB (BLO-10).
  */
 class ScopeServiceIntegrationTest extends IntegrationTest {
 
@@ -105,6 +107,8 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
 
         try {
             AppUser ceo = saveUser("ceo-" + runTag + "@example.com", "Test CEO", "CEO", LOC_BLR, null, null, createdUserIds);
+            AppUser coo = saveUser("coo-" + runTag + "@example.com", "Test COO", "COO", LOC_BLR, null, null, createdUserIds);
+            AppUser seBlr = saveUser("se-blr-" + runTag + "@example.com", "Test BLR SE", "SE", LOC_BLR, null, null, createdUserIds);
             AppUser coeHeadCht = saveUser("coe-head-cht-" + runTag + "@example.com", "Test CoE Head", "COE_HEAD", LOC_CHT, COE_CHT, null, createdUserIds);
             AppUser engLeadCht = saveUser("eng-lead-cht-" + runTag + "@example.com", "Test Eng Lead", "ENG_LEAD", LOC_CHT, COE_CHT, coeHeadCht.getId(), createdUserIds);
             AppUser seChtReport = saveUser("se-cht-report-" + runTag + "@example.com", "Test SE Report", "SE", LOC_CHT, COE_CHT, engLeadCht.getId(), createdUserIds);
@@ -114,13 +118,13 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
 
             jdbcTemplate.update(
                     "INSERT INTO project (id, name, type, coe_lab_id, lead_id, status, start_date, end_date, created_by) "
-                            + "VALUES (?, ?, 'INTERNAL', ?, ?, 'ACTIVE', '2026-01-01', '2026-12-31', ?)",
+                    + "VALUES (?, ?, 'INTERNAL', ?, ?, 'ACTIVE', '2026-01-01', '2026-12-31', ?)",
                     ledProjectId, "Scope IT Project " + runTag, COE_SRM, moduleLeadSrm.getId(), ceo.getId());
             projectCreated = true;
 
             jdbcTemplate.update(
                     "INSERT INTO project_member (project_id, user_id, role, planned_hours_week, added_by) "
-                            + "VALUES (?, ?, 'Developer', 20, ?)",
+                    + "VALUES (?, ?, 'Developer', 20, ?)",
                     ledProjectId, seSrmMember.getId(), moduleLeadSrm.getId());
 
             // 1. CEO: ORG scope -> orgWide=true, can access any user
@@ -131,7 +135,16 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
             assertThatCode(() -> scopeService.assertCanAccessUser(ceoScope, seSrmMember.getId()))
                     .doesNotThrowAnyException();
 
-            // 2. COE_HEAD: sees own CoE lab (including seChtPeer) + reporting line (including cross-lab moduleLeadSrm)
+            // 2. COO: sees active users at their location only
+            ScopeContext cooScope = scopeService.resolveForUser(coo.getId());
+            assertThat(cooScope.scopeLevel()).isEqualTo("ORG_BY_LOCATION");
+            assertThat(cooScope.orgWide()).isFalse();
+            assertThat(cooScope.visibleUserIds()).contains(coo.getId(), ceo.getId(), seBlr.getId());
+            assertThatCode(() -> scopeService.assertCanAccessUser(cooScope, seBlr.getId()))
+                    .doesNotThrowAnyException();
+            assertNotFoundOnOutOfScopeAccess(cooScope, seChtPeer.getId());
+
+            // 3. COE_HEAD: sees own CoE lab (including seChtPeer) + reporting line (including cross-lab moduleLeadSrm)
             ScopeContext coeHeadScope = scopeService.resolveForUser(coeHeadCht.getId());
             assertThat(coeHeadScope.scopeLevel()).isEqualTo("COE_LAB_AND_REPORTING_LINE");
             assertThat(coeHeadScope.orgWide()).isFalse();
@@ -148,7 +161,7 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
             assertNotFoundOnOutOfScopeAccess(coeHeadScope, seSrmMember.getId());
             assertNotFoundOnOutOfScopeAccess(coeHeadScope, ceo.getId());
 
-            // 3. ENG_LEAD: sees self + reporting line only (not same-CoE peer outside reporting line)
+            // 4. ENG_LEAD: sees self + reporting line only (not same-CoE peer outside reporting line)
             ScopeContext engLeadScope = scopeService.resolveForUser(engLeadCht.getId());
             assertThat(engLeadScope.scopeLevel()).isEqualTo("REPORTING_LINE");
             assertThat(engLeadScope.visibleUserIds()).containsExactlyInAnyOrder(
@@ -158,7 +171,7 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
             assertNotFoundOnOutOfScopeAccess(engLeadScope, seChtPeer.getId());
             assertNotFoundOnOutOfScopeAccess(engLeadScope, coeHeadCht.getId());
 
-            // 4. MODULE_LEAD: sees self + led project members
+            // 5. MODULE_LEAD: sees self + led project members
             ScopeContext moduleLeadScope = scopeService.resolveForUser(moduleLeadSrm.getId());
             assertThat(moduleLeadScope.scopeLevel()).isEqualTo("TEAM_AND_LED_PROJECTS");
             assertThat(moduleLeadScope.ledProjectIds()).containsExactly(ledProjectId);
@@ -168,7 +181,7 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
                     .doesNotThrowAnyException();
             assertNotFoundOnOutOfScopeAccess(moduleLeadScope, seChtReport.getId());
 
-            // 5. SE: OWN scope -> self only
+            // 6. SE: OWN scope -> self only
             ScopeContext seScope = scopeService.resolveForUser(seChtReport.getId());
             assertThat(seScope.scopeLevel()).isEqualTo("OWN");
             assertThat(seScope.visibleUserIds()).containsExactly(seChtReport.getId());
@@ -202,12 +215,12 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
             String ctoToken = authService.refreshToken(appUserService.getActiveUserProfile(cto.getId())).token();
 
             mockMvc.perform(get(AppConstants.APP_USER_API + "/" + se.getId())
-                            .header("Authorization", "Bearer " + ctoToken))
+                    .header("Authorization", "Bearer " + ctoToken))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.id").value(se.getId()));
 
             mockMvc.perform(get(AppConstants.APP_USER_API + "/" + ceo.getId())
-                            .header("Authorization", "Bearer " + ctoToken))
+                    .header("Authorization", "Bearer " + ctoToken))
                     .andExpect(status().isNotFound());
         } finally {
             if (!createdUserIds.isEmpty()) {

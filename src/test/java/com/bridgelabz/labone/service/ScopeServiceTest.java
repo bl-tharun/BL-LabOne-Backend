@@ -1,18 +1,25 @@
 package com.bridgelabz.labone.service;
 
-import com.bridgelabz.labone.dto.response.MeResponse;
-import com.bridgelabz.labone.dto.response.ScopeContext;
-import com.bridgelabz.labone.entity.AppUser;
-import com.bridgelabz.labone.entity.Designation;
-import com.bridgelabz.labone.exception.ResourceNotFoundException;
-import com.bridgelabz.labone.repository.AppUserRepository;
-import com.bridgelabz.labone.repository.DesignationRepository;
-import com.bridgelabz.labone.service.impl.ScopeServiceImpl;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyShort;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import org.mockito.Mock;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -23,21 +30,14 @@ import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
-import java.util.List;
-import java.util.Optional;
-
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyShort;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
+import com.bridgelabz.labone.dto.response.MeResponse;
+import com.bridgelabz.labone.dto.response.ScopeContext;
+import com.bridgelabz.labone.entity.AppUser;
+import com.bridgelabz.labone.entity.Designation;
+import com.bridgelabz.labone.exception.ResourceNotFoundException;
+import com.bridgelabz.labone.repository.AppUserRepository;
+import com.bridgelabz.labone.repository.DesignationRepository;
+import com.bridgelabz.labone.service.impl.ScopeServiceImpl;
 
 @ExtendWith(MockitoExtension.class)
 class ScopeServiceTest {
@@ -67,7 +67,6 @@ class ScopeServiceTest {
     }
 
     // --- currentScope() fail-closed ---
-
     @Test
     void currentScope_noAuthentication_throwsBadCredentials() {
         assertThatThrownBy(() -> scopeService.currentScope())
@@ -107,7 +106,6 @@ class ScopeServiceTest {
     }
 
     // --- All 7 scope_levels ---
-
     @Test
     void resolveForUser_orgScope_setsOrgWideAndAllowsAnyUser() {
         AppUser ceo = user("ceo-1", "CEO", "ACTIVE", "loc-1", null);
@@ -132,21 +130,30 @@ class ScopeServiceTest {
     }
 
     @Test
-    void resolveForUser_orgByLocationScope_setsOrgWideWithLocationId() {
+    void resolveForUser_orgByLocationScope_includesOnlyActiveUsersAtCooLocation() {
         AppUser coo = user("coo-1", "COO", "ACTIVE", "loc-blr", null);
         Designation cooDesig = designation("COO", (short) 90, "ORG_BY_LOCATION",
                 List.of("MANAGE_LOCATIONS", "MANAGE_PEOPLE"));
 
         when(appUserRepository.findById("coo-1")).thenReturn(Optional.of(coo));
         when(designationRepository.findById("COO")).thenReturn(Optional.of(cooDesig));
+        when(appUserRepository.findActiveUserIdsByLocationId("loc-blr"))
+                .thenReturn(List.of("coo-1", "blr-user-1", "blr-user-2"));
 
         ScopeContext scope = scopeService.resolveForUser("coo-1");
 
-        assertThat(scope.orgWide()).isTrue();
+        assertThat(scope.orgWide()).isFalse();
         assertThat(scope.scopeLevel()).isEqualTo("ORG_BY_LOCATION");
         assertThat(scope.locationId()).isEqualTo("loc-blr");
-        assertThat(scope.visibleUserIds()).isEmpty();
-        assertThat(scopeService.canAccessUser(scope, "remote-user")).isTrue();
+        assertThat(scope.visibleUserIds()).containsExactlyInAnyOrder(
+                "coo-1", "blr-user-1", "blr-user-2");
+        assertThat(scopeService.canAccessUser(scope, "blr-user-1")).isTrue();
+        assertThat(scopeService.canAccessUser(scope, "remote-user")).isFalse();
+        assertThatThrownBy(() -> scopeService.assertCanAccessUser(scope, "remote-user"))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .extracting(ex -> ((ResourceNotFoundException) ex).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        verify(appUserRepository).findActiveUserIdsByLocationId("loc-blr");
         verify(appUserRepository, never()).findAllIdAndManagerId();
         verify(appUserRepository, never()).findUserIdsByDesignationRankLessThan(anyShort());
         verify(appUserRepository, never()).findWithFilters(any(), any(), any(), any(), any(), any());
@@ -317,7 +324,6 @@ class ScopeServiceTest {
     }
 
     // --- hasPermission ---
-
     @Test
     void hasPermission_checksScopePermissionsSafely() {
         ScopeContext scope = new ScopeContext(
@@ -333,7 +339,6 @@ class ScopeServiceTest {
     }
 
     // --- canActOnRank ---
-
     @Test
     void canActOnRank_ceoCanActOnAnyTarget() {
         ScopeContext ceoScope = new ScopeContext(
@@ -393,7 +398,6 @@ class ScopeServiceTest {
     }
 
     // --- Inactive caller & missing entities ---
-
     @Test
     void resolveForUser_inactiveCaller_throwsDisabledException() {
         AppUser inactive = user("u-inactive", "SE", "INACTIVE", "loc-1", "lab-1");
@@ -429,7 +433,6 @@ class ScopeServiceTest {
     }
 
     // --- assertCanAccessUser & assertInScope (AUTH-04 404 masking) ---
-
     @Test
     void assertCanAccessUser_outOfScope_throwsResourceNotFound404() {
         ScopeContext scope = new ScopeContext(
