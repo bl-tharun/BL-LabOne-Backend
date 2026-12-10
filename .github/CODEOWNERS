@@ -1,0 +1,18 @@
+# LabOne backend code owners (decision D-15 in DECISIONS.md).
+# The last matching pattern wins. Any one listed owner's approval satisfies the review rule.
+# Owners need write access to the repo, or GitHub ignores them.
+# TODO: add QA (Abinaya) once their GitHub handle is known.
+
+# Default: lead + back-end and full-stack developers
+*                                      @bl-tharun @BL-Chirag @BL-Eswarraj @BL-Balakalidass @BL-Mugilan
+
+# Database migrations: lead + migration owner (BLO-06)
+/src/main/resources/db/migration/      @bl-tharun @BL-Eswarraj
+
+# Lead only: access control, audit, build, CI and project rules
+/src/main/java/**/security/            @bl-tharun
+/pom.xml                               @bl-tharun
+/.github/                              @bl-tharun
+/CLAUDE.md                             @bl-tharun
+/DECISIONS.md                          @bl-tharun
+/docs/                                 @bl-tharun
