@@ -189,7 +189,7 @@ public class ScopeServiceImpl implements ScopeService {
         if (DESIGNATION_CEO.equalsIgnoreCase(scope.designationCode())) {
             return true;
         }
-        return designationRepository.findById(targetDesignationCode)
+        return designationRepository.findById(targetDesignationCode.strip())
                 .map(target -> {
                     short targetRank = target.getRank() != null ? target.getRank() : 0;
                     return targetRank < scope.rank();

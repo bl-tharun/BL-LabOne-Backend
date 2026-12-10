@@ -89,6 +89,7 @@ public class AppUserServiceImpl implements AppUserService {
     public AppUserResponse createAppUser(AppUserRequest request) {
         ScopeContext scope = scopeService.currentScope();
         requireManagePeoplePermission(scope);
+        validateDesignationExists(request.getDesignationCode());
         requireActOnRank(scope, request.getDesignationCode());
         if (!scope.orgWide()) {
             requireCoELabWriteAccess(scope, request.getCoeLabId());
@@ -174,6 +175,7 @@ public class AppUserServiceImpl implements AppUserService {
         requireManagePeoplePermission(scope);
 
         AppUser appUser = findOrThrow(id);
+        validateDesignationExists(request.getDesignationCode());
         requireActOnRank(scope, appUser.getDesignationCode());
         requireActOnRank(scope, request.getDesignationCode());
         if (!scope.orgWide()) {
@@ -431,6 +433,17 @@ public class AppUserServiceImpl implements AppUserService {
         }
         if (scope.coeLabId() == null || !scope.coeLabId().equals(coeLabId)) {
             throw new AccessDeniedException("Cannot manage users outside your CoE lab");
+        }
+    }
+
+    private void validateDesignationExists(String designationCode) {
+        if (designationCode == null || designationCode.isBlank()) {
+            throw new BusinessRuleException("Designation code is required");
+        }
+        try {
+            designationService.getDesignationByCode(designationCode.strip());
+        } catch (ResourceNotFoundException ex) {
+            throw new BusinessRuleException("Designation not found: " + designationCode);
         }
     }
 
