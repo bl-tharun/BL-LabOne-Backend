@@ -17,21 +17,7 @@ import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.*;
 import com.bridgelabz.labone.service.AppUserService;
 import com.bridgelabz.labone.service.DesignationService;
-<<<<<<< Updated upstream
 import com.bridgelabz.labone.service.ScopeService;
-
-import java.time.Clock;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-import java.util.stream.Collectors;
-=======
->>>>>>> Stashed changes
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,7 +34,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -117,15 +109,9 @@ public class AppUserServiceImpl implements AppUserService {
 
     @Override
     public Page<AppUserResponse> getAllAppUsers(String q, String locationId, String coeLabId,
-<<<<<<< Updated upstream
-                                               String designationCode, String status, String skill,
-                                               Pageable pageable) {
-        ScopeContext scope = scopeService.currentScope();
-
-=======
                                                 String designationCode, String status, String skill,
                                                 Pageable pageable) {
->>>>>>> Stashed changes
+        ScopeContext scope = scopeService.currentScope();
         // The list uses @Query methods, where an unknown sort field surfaces from Hibernate as a 500.
         // Resolving it here throws PropertyReferenceException, which the handler turns into 400.
         // The resolved name is passed on because "Email" resolves here but Hibernate only knows "email".

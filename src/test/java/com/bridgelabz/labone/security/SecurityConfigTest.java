@@ -3,10 +3,7 @@ package com.bridgelabz.labone.security;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-<<<<<<< Updated upstream
-=======
 import static org.mockito.ArgumentMatchers.eq;
->>>>>>> Stashed changes
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
