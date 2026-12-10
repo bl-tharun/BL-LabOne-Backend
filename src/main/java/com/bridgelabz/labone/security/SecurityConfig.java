@@ -5,10 +5,13 @@ import com.bridgelabz.labone.dto.response.MeResponse;
 import com.bridgelabz.labone.service.AppUserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Set;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
@@ -57,6 +60,12 @@ public class SecurityConfig {
     private static final String GENERIC_ACCESS_DENIED = "You don't have access to LabOne";
     private static final int MIN_JWT_SECRET_BYTES = 32;
 
+    // Authenticated by the refresh token in the body, not by the bearer JWT, which may already have expired.
+    private static final Set<String> REFRESH_TOKEN_ENDPOINTS = Set.of(
+            AppConstants.AUTH_API + "/refresh",
+            AppConstants.AUTH_API + "/logout"
+    );
+
     private static final String[] PUBLIC_ENDPOINTS = {
             "/actuator/health",
             "/actuator/health/**",
@@ -98,14 +107,23 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers(HttpMethod.POST, AppConstants.AUTH_API + "/google").permitAll()
+                        .requestMatchers(HttpMethod.POST, REFRESH_TOKEN_ENDPOINTS.toArray(String[]::new)).permitAll()
                         .requestMatchers(PUBLIC_ENDPOINTS).permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2
+                        .bearerTokenResolver(ignoreBearerOnRefreshTokenEndpoints())
                         .authenticationEntryPoint(apiEntryPoint)
                         .jwt(jwt -> jwt
                                 .decoder(appJwtDecoder)
                                 .jwtAuthenticationConverter(activeUserJwtConverter(appUserService))))
                 .build();
+    }
+
+    private static BearerTokenResolver ignoreBearerOnRefreshTokenEndpoints() {
+        BearerTokenResolver defaultResolver = new DefaultBearerTokenResolver();
+        return request -> REFRESH_TOKEN_ENDPOINTS.contains(request.getRequestURI())
+                ? null
+                : defaultResolver.resolve(request);
     }
 
     @Bean
