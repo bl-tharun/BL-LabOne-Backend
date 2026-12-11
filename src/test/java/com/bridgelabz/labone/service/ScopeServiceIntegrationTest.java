@@ -115,6 +115,9 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
             AppUser seChtPeer = saveUser("se-cht-peer-" + runTag + "@example.com", "Test SE Peer", "SE", LOC_CHT, COE_CHT, null, createdUserIds);
             AppUser moduleLeadSrm = saveUser("mod-lead-srm-" + runTag + "@example.com", "Test Module Lead", "MODULE_LEAD", LOC_SRM, COE_SRM, coeHeadCht.getId(), createdUserIds);
             AppUser seSrmMember = saveUser("se-srm-member-" + runTag + "@example.com", "Test SE SRM", "SE", LOC_SRM, COE_SRM, null, createdUserIds);
+            AppUser seSrmInactive = saveUser("se-srm-inactive-" + runTag + "@example.com", "Test SE Inactive", "SE", LOC_SRM, COE_SRM, null, createdUserIds);
+            seSrmInactive.setStatus("INACTIVE");
+            appUserRepository.save(seSrmInactive);
 
             jdbcTemplate.update(
                     "INSERT INTO project (id, name, type, coe_lab_id, lead_id, status, start_date, end_date, created_by) "
@@ -142,9 +145,7 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
             assertThat(cooScope.visibleUserIds()).isEmpty();
             assertThatCode(() -> scopeService.assertCanAccessUser(cooScope, seChtPeer.getId()))
                     .doesNotThrowAnyException();
-            seSrmMember.setStatus("INACTIVE");
-            appUserRepository.save(seSrmMember);
-            assertThatCode(() -> scopeService.assertCanAccessUser(cooScope, seSrmMember.getId()))
+            assertThatCode(() -> scopeService.assertCanAccessUser(cooScope, seSrmInactive.getId()))
                     .doesNotThrowAnyException();
 
             // 3. COE_HEAD: sees own CoE lab (including seChtPeer) + reporting line (including cross-lab moduleLeadSrm)

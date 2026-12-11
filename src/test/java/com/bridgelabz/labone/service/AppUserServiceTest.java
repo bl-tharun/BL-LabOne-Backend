@@ -474,7 +474,7 @@ class AppUserServiceTest {
     @Test
     void createAppUser_cooCanCreateUserAcrossCoELabs() {
         ScopeContext cooScope = new ScopeContext(
-                "coo-id", "COO", (short) 90, "ORG_BY_LOCATION",
+                "coo-id", "COO", (short) 80, "ORG_BY_LOCATION",
                 Set.of("MANAGE_PEOPLE"), "loc-1", null, true,
                 Set.of(), Set.of(), Set.of());
         when(scopeService.currentScope()).thenReturn(cooScope);
@@ -486,7 +486,10 @@ class AppUserServiceTest {
         });
         when(userSkillRepository.findByUserId("created-user-id")).thenReturn(List.of());
 
-        AppUserResponse created = service.createAppUser(buildRequest("SE", null));
+        AppUserRequest req = buildRequest("SE", null);
+        req.setCoeLabId("lab-python");
+
+        AppUserResponse created = service.createAppUser(req);
 
         assertThat(created.getId()).isEqualTo("created-user-id");
         verify(appUserRepository).save(any(AppUser.class));
