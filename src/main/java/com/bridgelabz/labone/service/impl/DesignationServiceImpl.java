@@ -44,7 +44,11 @@ public class DesignationServiceImpl implements DesignationService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public Map<String, Short> getRanksByCode(Collection<String> codes) {
+        if (codes == null || codes.isEmpty()) {
+            return Map.of();
+        }
         return designationRepository.findAllById(codes).stream()
                 .collect(Collectors.toMap(Designation::getCode, Designation::getRank));
     }

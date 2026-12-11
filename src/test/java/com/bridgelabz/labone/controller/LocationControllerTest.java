@@ -13,7 +13,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.bridgelabz.labone.dto.response.LocationResponse;
+import com.bridgelabz.labone.exception.ConflictException;
 import com.bridgelabz.labone.exception.GlobalExceptionHandler;
+import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.service.LocationService;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -27,6 +29,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 /** API contract (D-39): plain bodies, no wrapper; lists paged and searchable. Same shape for every controller. */
@@ -71,6 +74,15 @@ class LocationControllerTest {
     }
 
     @Test
+    void getMissingReturns404Problem() throws Exception {
+        when(service.getLocationById("missing")).thenThrow(new ResourceNotFoundException("Location", "missing"));
+
+        mvc.perform(get("/api/v1/locations/missing"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404));
+    }
+
+    @Test
     void createIs201WithTheResource() throws Exception {
         when(service.createLocation(any())).thenReturn(chennai);
 
@@ -90,6 +102,26 @@ class LocationControllerTest {
     }
 
     @Test
+    void createDuplicateReturns409Problem() throws Exception {
+        when(service.createLocation(any())).thenThrow(new ConflictException("Location code already exists"));
+
+        mvc.perform(post("/api/v1/locations").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"SRM-CoE\",\"name\":\"Chennai\",\"kind\":\"COELAB\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("Location code already exists"));
+    }
+
+    @Test
+    void updateReturns200WithUpdatedResource() throws Exception {
+        when(service.updateLocation(eq("loc-1"), any())).thenReturn(chennai);
+
+        mvc.perform(put("/api/v1/locations/loc-1").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"SRM-COE\",\"name\":\"Chennai\",\"kind\":\"COELAB\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("loc-1"));
+    }
+
+    @Test
     void updateWithBlankCodeReturns400WithFieldErrors() throws Exception {
         mvc.perform(put("/api/v1/locations/loc-1").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"\",\"name\":\"Chennai\",\"kind\":\"COELAB\"}"))
@@ -98,10 +130,48 @@ class LocationControllerTest {
     }
 
     @Test
+    void updateMissingReturns404Problem() throws Exception {
+        when(service.updateLocation(eq("missing"), any()))
+                .thenThrow(new ResourceNotFoundException("Location", "missing"));
+
+        mvc.perform(put("/api/v1/locations/missing").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"SRM-COE\",\"name\":\"Chennai\",\"kind\":\"COELAB\"}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void updateDuplicateReturns409Problem() throws Exception {
+        when(service.updateLocation(eq("loc-1"), any()))
+                .thenThrow(new ConflictException("Location name already exists"));
+
+        mvc.perform(put("/api/v1/locations/loc-1").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"SRM-COE\",\"name\":\"Bangalore\",\"kind\":\"COELAB\"}"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
     void deleteIs204WithNoBody() throws Exception {
         mvc.perform(delete("/api/v1/locations/loc-1"))
                 .andExpect(status().isNoContent());
 
         verify(service).deleteLocation("loc-1");
+    }
+
+    @Test
+    void deleteMissingReturns404Problem() throws Exception {
+        doThrow(new ResourceNotFoundException("Location", "missing")).when(service).deleteLocation("missing");
+
+        mvc.perform(delete("/api/v1/locations/missing"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void deleteInUseReturns409Problem() throws Exception {
+        doThrow(new ConflictException("Cannot delete location: it is in use by users"))
+                .when(service).deleteLocation("loc-1");
+
+        mvc.perform(delete("/api/v1/locations/loc-1"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("Cannot delete location: it is in use by users"));
     }
 }

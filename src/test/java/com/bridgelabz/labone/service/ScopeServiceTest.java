@@ -466,6 +466,32 @@ class ScopeServiceTest {
                 });
     }
 
+    @Test
+    void engineers_lackAssignTasksPermissionAndCannotActOnEqualOrHigherRank() {
+        Designation sse = designation("SSE", (short) 30, "OWN", List.of("UPDATE_TASK_STATUS", "LOG_TIMESHEET", "VIEW_REPORTS"));
+        Designation se = designation("SE", (short) 20, "OWN", List.of("UPDATE_TASK_STATUS", "LOG_TIMESHEET", "VIEW_REPORTS"));
+        Designation ase = designation("ASE", (short) 10, "OWN", List.of("UPDATE_TASK_STATUS", "LOG_TIMESHEET", "VIEW_REPORTS"));
+
+        when(designationRepository.findById("SSE")).thenReturn(Optional.of(sse));
+        when(designationRepository.findById("SE")).thenReturn(Optional.of(se));
+
+        ScopeContext seScope = new ScopeContext(
+                "se-1", "SE", (short) 20, "OWN",
+                java.util.Set.copyOf(se.getPermissions()), null, null, false, java.util.Set.of("se-1"), java.util.Set.of(), java.util.Set.of());
+        ScopeContext sseScope = new ScopeContext(
+                "sse-1", "SSE", (short) 30, "OWN",
+                java.util.Set.copyOf(sse.getPermissions()), null, null, false, java.util.Set.of("sse-1"), java.util.Set.of(), java.util.Set.of());
+        ScopeContext aseScope = new ScopeContext(
+                "ase-1", "ASE", (short) 10, "OWN",
+                java.util.Set.copyOf(ase.getPermissions()), null, null, false, java.util.Set.of("ase-1"), java.util.Set.of(), java.util.Set.of());
+
+        assertThat(scopeService.hasPermission(sseScope, "ASSIGN_TASKS")).isFalse();
+        assertThat(scopeService.hasPermission(seScope, "ASSIGN_TASKS")).isFalse();
+        assertThat(scopeService.hasPermission(aseScope, "ASSIGN_TASKS")).isFalse();
+        assertThat(scopeService.canActOnRank(seScope, "SE")).isFalse();
+        assertThat(scopeService.canActOnRank(seScope, "SSE")).isFalse();
+    }
+
     private static AppUser user(String id, String designationCode, String status, String locationId, String coeLabId) {
         AppUser u = new AppUser();
         u.setId(id);
