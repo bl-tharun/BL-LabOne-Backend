@@ -134,7 +134,7 @@ class ScopeServiceTest {
     @Test
     void resolveForUser_orgByLocationScope_setsOrgWideWithLocationId() {
         AppUser coo = user("coo-1", "COO", "ACTIVE", "loc-blr", null);
-        Designation cooDesig = designation("COO", (short) 90, "ORG_BY_LOCATION",
+        Designation cooDesig = designation("COO", (short) 80, "ORG_BY_LOCATION",
                 List.of("MANAGE_LOCATIONS", "MANAGE_PEOPLE"));
 
         when(appUserRepository.findById("coo-1")).thenReturn(Optional.of(coo));
@@ -341,13 +341,14 @@ class ScopeServiceTest {
                 java.util.Set.of(), null, null, true, java.util.Set.of(), java.util.Set.of(), java.util.Set.of());
 
         assertThat(scopeService.canActOnRank(ceoScope, "CTO")).isTrue();
+        assertThat(scopeService.canActOnRank(ceoScope, "COO")).isTrue();
         assertThat(scopeService.canActOnRank(ceoScope, "CEO")).isTrue();
     }
 
     @Test
     void canActOnRank_cooAndCtoSeniorityChecksAgainstPeerAndAsstPracticeHead() {
         ScopeContext cooScope = new ScopeContext(
-                "coo-1", "COO", (short) 90, "ORG_BY_LOCATION",
+                "coo-1", "COO", (short) 80, "ORG_BY_LOCATION",
                 java.util.Set.of(), "loc-1", null, true, java.util.Set.of(), java.util.Set.of(), java.util.Set.of());
         ScopeContext ctoScope = new ScopeContext(
                 "cto-1", "CTO", (short) 90, "BELOW_CTO",
@@ -357,7 +358,7 @@ class ScopeServiceTest {
                 java.util.Set.of(), "loc-1", "lab-1", false, java.util.Set.of("aph-1"), java.util.Set.of(), java.util.Set.of());
 
         Designation ceo = designation("CEO", (short) 100, "ORG", List.of());
-        Designation coo = designation("COO", (short) 90, "ORG_BY_LOCATION", List.of());
+        Designation coo = designation("COO", (short) 80, "ORG_BY_LOCATION", List.of());
         Designation cto = designation("CTO", (short) 90, "BELOW_CTO", List.of());
         Designation coeHead = designation("COE_HEAD", (short) 70, "COE_LAB_AND_REPORTING_LINE", List.of());
         Designation aph = designation("ASST_PRACTICE_HEAD", (short) 40, "COE_LAB_AND_REPORTING_LINE", List.of());
@@ -374,7 +375,9 @@ class ScopeServiceTest {
         // COO / CTO vs peers, higher, and lower ranks
         assertThat(scopeService.canActOnRank(cooScope, "CEO")).isFalse();
         assertThat(scopeService.canActOnRank(cooScope, "CTO")).isFalse();
+        // CTO 90 outranks COO 80, but C-level peers report to the CEO: neither may act on the other.
         assertThat(scopeService.canActOnRank(ctoScope, "COO")).isFalse();
+        assertThat(scopeService.canActOnRank(ctoScope, "coo")).isFalse();
         assertThat(scopeService.canActOnRank(cooScope, "ASST_PRACTICE_HEAD")).isTrue();
         assertThat(scopeService.canActOnRank(ctoScope, "ASST_PRACTICE_HEAD")).isTrue();
         assertThat(scopeService.canActOnRank(ctoScope, "COE_HEAD")).isTrue();
@@ -461,6 +464,32 @@ class ScopeServiceTest {
                     assertThat(rnf.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
                     assertThat(rnf.getBody().getDetail()).isEqualTo("Project proj-99 not found");
                 });
+    }
+
+    @Test
+    void engineers_lackAssignTasksPermissionAndCannotActOnEqualOrHigherRank() {
+        Designation sse = designation("SSE", (short) 30, "OWN", List.of("UPDATE_TASK_STATUS", "LOG_TIMESHEET", "VIEW_REPORTS"));
+        Designation se = designation("SE", (short) 20, "OWN", List.of("UPDATE_TASK_STATUS", "LOG_TIMESHEET", "VIEW_REPORTS"));
+        Designation ase = designation("ASE", (short) 10, "OWN", List.of("UPDATE_TASK_STATUS", "LOG_TIMESHEET", "VIEW_REPORTS"));
+
+        when(designationRepository.findById("SSE")).thenReturn(Optional.of(sse));
+        when(designationRepository.findById("SE")).thenReturn(Optional.of(se));
+
+        ScopeContext seScope = new ScopeContext(
+                "se-1", "SE", (short) 20, "OWN",
+                java.util.Set.copyOf(se.getPermissions()), null, null, false, java.util.Set.of("se-1"), java.util.Set.of(), java.util.Set.of());
+        ScopeContext sseScope = new ScopeContext(
+                "sse-1", "SSE", (short) 30, "OWN",
+                java.util.Set.copyOf(sse.getPermissions()), null, null, false, java.util.Set.of("sse-1"), java.util.Set.of(), java.util.Set.of());
+        ScopeContext aseScope = new ScopeContext(
+                "ase-1", "ASE", (short) 10, "OWN",
+                java.util.Set.copyOf(ase.getPermissions()), null, null, false, java.util.Set.of("ase-1"), java.util.Set.of(), java.util.Set.of());
+
+        assertThat(scopeService.hasPermission(sseScope, "ASSIGN_TASKS")).isFalse();
+        assertThat(scopeService.hasPermission(seScope, "ASSIGN_TASKS")).isFalse();
+        assertThat(scopeService.hasPermission(aseScope, "ASSIGN_TASKS")).isFalse();
+        assertThat(scopeService.canActOnRank(seScope, "SE")).isFalse();
+        assertThat(scopeService.canActOnRank(seScope, "SSE")).isFalse();
     }
 
     private static AppUser user(String id, String designationCode, String status, String locationId, String coeLabId) {
