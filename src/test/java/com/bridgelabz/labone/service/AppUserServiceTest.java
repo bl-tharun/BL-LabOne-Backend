@@ -2,6 +2,7 @@ package com.bridgelabz.labone.service;
 
 import com.bridgelabz.labone.dto.request.AppUserRequest;
 import com.bridgelabz.labone.dto.request.UserSkillRequest;
+import com.bridgelabz.labone.dto.response.AppUserResponse;
 import com.bridgelabz.labone.dto.response.DesignationResponse;
 import com.bridgelabz.labone.dto.response.MeResponse;
 import com.bridgelabz.labone.dto.response.ScopeContext;
@@ -468,6 +469,30 @@ class AppUserServiceTest {
         assertThatThrownBy(() -> service.createAppUser(req))
                 .isInstanceOf(AccessDeniedException.class);
         verifyNoInteractions(appUserRepository);
+    }
+
+    @Test
+    void createAppUser_cooCanCreateUserAcrossCoELabs() {
+        ScopeContext cooScope = new ScopeContext(
+                "coo-id", "COO", (short) 80, "ORG_BY_LOCATION",
+                Set.of("MANAGE_PEOPLE"), "loc-1", null, true,
+                Set.of(), Set.of(), Set.of());
+        when(scopeService.currentScope()).thenReturn(cooScope);
+        when(appUserRepository.existsByEmail(any())).thenReturn(false);
+        when(appUserRepository.save(any(AppUser.class))).thenAnswer(invocation -> {
+            AppUser created = invocation.getArgument(0);
+            created.setId("created-user-id");
+            return created;
+        });
+        when(userSkillRepository.findByUserId("created-user-id")).thenReturn(List.of());
+
+        AppUserRequest req = buildRequest("SE", null);
+        req.setCoeLabId("lab-python");
+
+        AppUserResponse created = service.createAppUser(req);
+
+        assertThat(created.getId()).isEqualTo("created-user-id");
+        verify(appUserRepository).save(any(AppUser.class));
     }
 
     @Test
