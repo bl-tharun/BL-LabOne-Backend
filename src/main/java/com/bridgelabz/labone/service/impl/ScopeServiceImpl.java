@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
@@ -37,6 +38,8 @@ public class ScopeServiceImpl implements ScopeService {
     private static final String STATUS_ACTIVE = "ACTIVE";
     private static final String GENERIC_ACCESS_DENIED = "You don't have access to LabOne";
     private static final String DESIGNATION_CEO = "CEO";
+    // C-level peers report to the CEO: only the CEO may act on them, whatever their rank says.
+    private static final Set<String> C_LEVEL_DESIGNATIONS = Set.of(DESIGNATION_CEO, "CTO", "COO");
     private static final String REQUEST_SCOPE_CACHE_PREFIX = "labone.scopeContext.";
 
     private static final String SCOPE_ORG = "ORG";
@@ -189,7 +192,10 @@ public class ScopeServiceImpl implements ScopeService {
         if (DESIGNATION_CEO.equalsIgnoreCase(scope.designationCode())) {
             return true;
         }
-        return designationRepository.findById(targetDesignationCode.strip())
+        if (C_LEVEL_DESIGNATIONS.contains(targetDesignationCode.toUpperCase(Locale.ROOT))) {
+            return false;
+        }
+        return designationRepository.findById(targetDesignationCode)
                 .map(target -> {
                     short targetRank = target.getRank() != null ? target.getRank() : 0;
                     return targetRank < scope.rank();
