@@ -91,9 +91,7 @@ class AppUserServiceTest {
         user.setDesignationCode("SE");
         user.setManagerId("manager-id");
 
-        ceoScope = new ScopeContext(
-                "ceo-id", "CEO", (short) 100, "ORG",
-                Set.of("MANAGE_LOCATIONS", "MANAGE_COE_LABS", "MANAGE_PEOPLE", "VIEW_AUDIT_LOG"),
+        ceoScope = new ScopeContext("ceo-id", "CEO", (short) 100, "ORG", Set.of("MANAGE_PEOPLE"),
                 null, null, true, Set.of(), Set.of(), Set.of());
 
         lenient().when(designationService.getDesignationByCode("SE"))
@@ -101,7 +99,7 @@ class AppUserServiceTest {
         lenient().when(designationService.getDesignationByCode("CEO"))
                 .thenReturn(new DesignationResponse("CEO", "Chief Executive Officer", (short) 100, "reports", false, "ORG", List.of()));
         lenient().when(designationService.getRanksByCode(any()))
-                .thenReturn(java.util.Map.of("CEO", (short) 100, "SE", (short) 20));
+                .thenReturn(Map.of("CEO", (short) 100, "SE", (short) 20));
         lenient().when(scopeService.currentScope()).thenReturn(ceoScope);
         lenient().when(scopeService.hasPermission(any(ScopeContext.class), anyString())).thenAnswer(inv -> {
             ScopeContext s = inv.getArgument(0);
@@ -150,7 +148,6 @@ class AppUserServiceTest {
 
     @Test
     void createUser_managerSameRank_throwsBusinessRule() {
-        // CEO (100) trying to manage another CEO (100) — equal rank, should fail
         AppUser ceoManager = new AppUser();
         ceoManager.setId("ceo2-id");
         ceoManager.setStatus("ACTIVE");
@@ -191,6 +188,28 @@ class AppUserServiceTest {
         assertThatThrownBy(() -> service.updateAppUser("a", req))
                 .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("loop");
+    }
+
+    // --- demotion guard ---
+    @Test
+    void updateUser_unknownNewDesignation_throwsBusinessRule() {
+        AppUser ceoUser = new AppUser();
+        ceoUser.setId("ceo-id");
+        ceoUser.setStatus("ACTIVE");
+        ceoUser.setDesignationCode("CEO");
+        ceoUser.setEmail("ceo@test.com");
+
+        when(appUserRepository.findById("ceo-id")).thenReturn(Optional.of(ceoUser));
+        when(appUserRepository.existsByEmailAndIdNot(any(), eq("ceo-id"))).thenReturn(false);
+        when(appUserRepository.findByManagerId("ceo-id")).thenReturn(List.of());
+        when(designationService.getRanksByCode(any())).thenReturn(Map.of());
+
+        AppUserRequest req = buildRequest("NO_SUCH_CODE", null);
+        req.setEmail("ceo@test.com");
+        assertThatThrownBy(() -> service.updateAppUser("ceo-id", req))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("Unknown designation");
+        verify(appUserRepository, never()).save(any());
     }
 
     // --- updateStatus ---
