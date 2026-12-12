@@ -124,8 +124,14 @@ class ExecutiveReportControllerTest {
 
     @Test
     @WithMockUser(roles = "COE_HEAD")
-    void coeHeadReceives403OnExecutiveEndpoints() throws Exception {
+    void coeHeadReceives403OnAllExecutiveEndpoints() throws Exception {
         mvc.perform(get("/api/v1/reports/executive/headcount"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/reports/executive/headcount/employees"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/reports/executive/kpis"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/reports/executive/workload"))
                 .andExpect(status().isForbidden());
     }
 
@@ -137,8 +143,9 @@ class ExecutiveReportControllerTest {
                 List.of(new CoeLabCount("coe-1", "SRM-COE", "SRM CoE", "SRM-COE", "Chennai", 6L)),
                 4L,
                 List.of(
-                        new LocationCount(null, "ALL", "All locations", 2L, true),
-                        new LocationCount("loc-1", "SRM-COE", "Chennai", 6L, false)
+                        new LocationCount(null, "ALL", "All locations", 10L, true),
+                        new LocationCount("loc-1", "SRM-COE", "Chennai", 6L, false),
+                        new LocationCount(null, "NONE", "No location", 2L, false)
                 ),
                 List.of(new DesignationMatrixRow(
                         "SE", "Software Engineer", (short) 20,
@@ -154,13 +161,20 @@ class ExecutiveReportControllerTest {
                 .andExpect(jsonPath("$.coeLabCounts[0].coeCode").value("SRM-COE"))
                 .andExpect(jsonPath("$.outsideCoesCount").value(4))
                 .andExpect(jsonPath("$.locationCounts[0].allLocations").value(true))
+                .andExpect(jsonPath("$.locationCounts[2].locationCode").value("NONE"))
                 .andExpect(jsonPath("$.designationMatrix[0].designationCode").value("SE"))
                 .andExpect(jsonPath("$.columnTotals.overallTotal").value(10));
     }
 
     @Test
     @WithMockUser(roles = "COO")
-    void headcountEmployeesReturns200WithPagination() throws Exception {
+    void cooCanAccessAllFourExecutiveEndpoints() throws Exception {
+        when(executiveReportService.getHeadcount(null, null, null)).thenReturn(new ExecutiveHeadcountResponse(
+                0L, List.of(), 0L, List.of(), List.of(),
+                new DesignationMatrixTotals(List.of(), 0L, 0L), new AppliedFilters(null, null, null)));
+        mvc.perform(get("/api/v1/reports/executive/headcount"))
+                .andExpect(status().isOk());
+
         HeadcountEmployeeItemResponse emp = new HeadcountEmployeeItemResponse(
                 "u-1", "Neha", "neha@example.test", "SE", "Software Engineer",
                 null, null, null, null, null, 40, "ACTIVE");
@@ -179,11 +193,25 @@ class ExecutiveReportControllerTest {
                 .andExpect(jsonPath("$.content[0].locationName").doesNotExist())
                 .andExpect(jsonPath("$.page.totalElements").value(1))
                 .andExpect(jsonPath("$.page.size").value(10));
+
+        ExecutiveKpiResponse kpis = new ExecutiveKpiResponse(
+                0.0, 0L, 0L, 0L, 0L, 0L,
+                new ExecutiveKpiResponse.DailyLogCompletion(0L, 0L, 0.0, LocalDate.of(2026, 12, 10)),
+                LocalDate.of(2026, 12, 7), LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 10),
+                List.of("batches", "students", "batchesNeedingAttention"));
+        when(executiveReportService.getKpis(null, null, null, null)).thenReturn(kpis);
+        mvc.perform(get("/api/v1/reports/executive/kpis"))
+                .andExpect(status().isOk());
+
+        when(executiveReportService.getEngineerWorkload(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 25), 0));
+        mvc.perform(get("/api/v1/reports/executive/workload"))
+                .andExpect(status().isOk());
     }
 
     @Test
     @WithMockUser(roles = "CTO")
-    void kpisReturns200AndUnsupportedMetricsList() throws Exception {
+    void kpisAndOutOfScopeDrilldownBehaveCorrectlyForCto() throws Exception {
         ExecutiveKpiResponse kpis = new ExecutiveKpiResponse(
                 75.5, 1L, 3L, 8L, 2L, 3L,
                 new ExecutiveKpiResponse.DailyLogCompletion(6L, 8L, 75.0, LocalDate.of(2026, 12, 10)),
@@ -205,6 +233,12 @@ class ExecutiveReportControllerTest {
                 .andExpect(jsonPath("$.activeProjects").value(3))
                 .andExpect(jsonPath("$.dailyLogCompletion.completionPercent").value(75.0))
                 .andExpect(jsonPath("$.unsupportedMetrics[0]").value("batches"));
+
+        when(executiveReportService.getHeadcountEmployees(eq("CEO"), any(), any(), any(), any(), any()))
+                .thenThrow(new ResourceNotFoundException("Designation", "CEO"));
+        mvc.perform(get("/api/v1/reports/executive/headcount/employees").param("designationCode", "CEO"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404));
     }
 
     @Test
@@ -226,13 +260,7 @@ class ExecutiveReportControllerTest {
 
     @Test
     @WithMockUser(roles = "CEO")
-    void invalidPagingSortOrDateParamsReturn400And422() throws Exception {
-        mvc.perform(get("/api/v1/reports/executive/headcount/employees").param("page", "-1"))
-                .andExpect(status().isBadRequest());
-
-        mvc.perform(get("/api/v1/reports/executive/workload").param("size", "0"))
-                .andExpect(status().isBadRequest());
-
+    void invalidSortDateOrFilterParamsReturn400And422And404() throws Exception {
         mvc.perform(get("/api/v1/reports/executive/kpis").param("fromDate", "not-a-date"))
                 .andExpect(status().isBadRequest());
 

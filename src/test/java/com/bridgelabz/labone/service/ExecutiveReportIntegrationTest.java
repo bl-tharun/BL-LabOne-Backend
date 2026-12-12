@@ -1,6 +1,7 @@
 package com.bridgelabz.labone.service;
 
 import com.bridgelabz.labone.IntegrationTest;
+import com.bridgelabz.labone.constant.AppConstants;
 import com.bridgelabz.labone.dto.response.MeResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,6 +15,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -37,6 +39,9 @@ class ExecutiveReportIntegrationTest extends IntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private Clock clock;
 
     private MockMvc mvc;
     private String ceoId;
@@ -67,7 +72,7 @@ class ExecutiveReportIntegrationTest extends IntegrationTest {
         insertUser(engEmptyId, "eng2.rpt@example.test", "Eng Two", "ASE", LOC_BLR, null, 40, "ACTIVE");
         insertUser(inactiveUserId, "inactive.rpt@example.test", "Inactive User", "SE", LOC_CHN, COE_SRM, 40, "INACTIVE");
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(clock.withZone(AppConstants.ZONE_IST));
         jdbc.update("""
                 INSERT INTO project (id, name, type, coe_lab_id, lead_id, status, start_date, end_date, created_by)
                 VALUES (?, ?, 'INTERNAL', ?, ?, 'ACTIVE', ?, ?, ?)
@@ -130,7 +135,7 @@ class ExecutiveReportIntegrationTest extends IntegrationTest {
                 .andExpect(jsonPath("$.outsideCoesCount").value(0));
 
         mvc.perform(get("/api/v1/reports/executive/headcount/employees")
-                        .param("locationCode", "ALL")
+                        .param("locationCode", AppConstants.NO_LOCATION_CODE)
                         .param("outsideCoe", "true"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.page.totalElements").value(2));

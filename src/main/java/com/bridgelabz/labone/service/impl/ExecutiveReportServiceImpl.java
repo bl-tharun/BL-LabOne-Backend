@@ -21,7 +21,6 @@ import com.bridgelabz.labone.repository.ExecutiveReportRepository.LocationCountR
 import com.bridgelabz.labone.repository.ExecutiveReportRepository.MatrixCellRow;
 import com.bridgelabz.labone.repository.ExecutiveReportRepository.TaskKpiSummary;
 import com.bridgelabz.labone.repository.ExecutiveReportRepository.WorkloadKpiSummary;
-import com.bridgelabz.labone.repository.impl.JdbcExecutiveReportRepository;
 import com.bridgelabz.labone.service.ExecutiveReportService;
 import com.bridgelabz.labone.service.ScopeService;
 import org.springframework.data.core.PropertyReferenceException;
@@ -36,6 +35,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZonedDateTime;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -57,6 +58,8 @@ public class ExecutiveReportServiceImpl implements ExecutiveReportService {
             AppConstants.ROLE_CTO
     );
     private static final String PERMISSION_VIEW_REPORTS = "VIEW_REPORTS";
+    private static final int WORKING_DAYS_PER_WEEK = 6;
+    private static final LocalTime DAILY_CUTOFF_IST = LocalTime.of(19, 30);
     private static final Set<String> ALLOWED_EMPLOYEE_SORTS = Set.of(
             "fullName", "email", "designationCode", "rank", "capacityHours", "locationName", "coeLabName"
     );
@@ -118,7 +121,9 @@ public class ExecutiveReportServiceImpl implements ExecutiveReportService {
                 scope.orgWide(), scope.visibleUserIds(), normCoe, outsideCoe);
         Map<String, Long> locCountMap = new HashMap<>();
         long noLocationCount = 0L;
+        long totalAcrossLocations = 0L;
         for (LocationCountRow row : locCounts) {
+            totalAcrossLocations += row.count();
             if (row.locationCode() == null) {
                 noLocationCount += row.count();
             } else {
@@ -128,12 +133,14 @@ public class ExecutiveReportServiceImpl implements ExecutiveReportService {
 
         List<LocationCount> locationPills = new ArrayList<>();
         locationPills.add(new LocationCount(
-                null, JdbcExecutiveReportRepository.ALL_LOCATIONS_CODE, "All locations", noLocationCount, true));
+                null, AppConstants.ALL_LOCATIONS_CODE, "All locations", totalAcrossLocations, true));
         for (LocationCount loc : allLocations) {
             locationPills.add(new LocationCount(
                     loc.locationId(), loc.locationCode(), loc.locationName(),
                     locCountMap.getOrDefault(loc.locationCode(), 0L), false));
         }
+        locationPills.add(new LocationCount(
+                null, AppConstants.NO_LOCATION_CODE, "No location", noLocationCount, false));
 
         List<MatrixCellRow> matrixRows = repository.countDesignationCoeMatrix(
                 scope.orgWide(), scope.visibleUserIds(), normLocation, normCoe, outsideCoe);
@@ -214,7 +221,8 @@ public class ExecutiveReportServiceImpl implements ExecutiveReportService {
         String normLocation = normalizeLocationFilter(locationCode);
         String normCoe = normalizeCoeFilter(coeCode);
 
-        LocalDate today = LocalDate.now(clock);
+        ZonedDateTime nowIst = ZonedDateTime.now(clock.withZone(AppConstants.ZONE_IST));
+        LocalDate today = nowIst.toLocalDate();
         LocalDate effectiveTo = toDate != null ? toDate : today;
         LocalDate effectiveFrom = fromDate != null
                 ? fromDate
@@ -223,17 +231,21 @@ public class ExecutiveReportServiceImpl implements ExecutiveReportService {
             throw new BusinessRuleException("fromDate must not be after toDate");
         }
 
+        int workingDays = countWorkingDays(effectiveFrom, effectiveTo);
+        LocalDate logCompletionDate = resolveLastCutoffWorkingDay(nowIst);
+
         WorkloadKpiSummary workload = repository.findWorkloadSummaryForKpis(
-                scope.orgWide(), scope.visibleUserIds(), effectiveFrom, effectiveTo, normLocation, normCoe);
+                scope.orgWide(), scope.visibleUserIds(), effectiveFrom, effectiveTo, workingDays, normLocation, normCoe);
         TaskKpiSummary tasks = repository.findTaskSummaryForKpis(
                 scope.orgWide(), scope.visibleUserIds(), today, normLocation, normCoe);
         long activeProjects = repository.countActiveProjects(
                 scope.orgWide(), scope.visibleUserIds(), normLocation, normCoe);
         ExecutiveKpiResponse.DailyLogCompletion dailyLog = repository.findDailyLogCompletion(
-                scope.orgWide(), scope.visibleUserIds(), today, normLocation, normCoe);
+                scope.orgWide(), scope.visibleUserIds(), logCompletionDate, normLocation, normCoe);
 
-        double avgUtil = workload.totalCapacityHours() > 0
-                ? Math.round(((workload.totalActualMinutes() * 100.0) / (workload.totalCapacityHours() * 60.0)) * 100.0) / 100.0
+        double scaledTotalCapacityMinutes = (workload.totalCapacityHours() * 60.0 * workingDays) / WORKING_DAYS_PER_WEEK;
+        double avgUtil = scaledTotalCapacityMinutes > 0.0
+                ? Math.round(((workload.totalActualMinutes() * 100.0) / scaledTotalCapacityMinutes) * 100.0) / 100.0
                 : 0.0;
 
         return new ExecutiveKpiResponse(
@@ -265,7 +277,7 @@ public class ExecutiveReportServiceImpl implements ExecutiveReportService {
         String normLocation = normalizeLocationFilter(locationCode);
         String normCoe = normalizeCoeFilter(coeCode);
 
-        LocalDate today = LocalDate.now(clock);
+        LocalDate today = LocalDate.now(clock.withZone(AppConstants.ZONE_IST));
         LocalDate effectiveTo = toDate != null ? toDate : today;
         LocalDate effectiveFrom = fromDate != null
                 ? fromDate
@@ -274,9 +286,11 @@ public class ExecutiveReportServiceImpl implements ExecutiveReportService {
             throw new BusinessRuleException("fromDate must not be after toDate");
         }
 
+        int workingDays = countWorkingDays(effectiveFrom, effectiveTo);
+
         return repository.findEngineerWorkload(
                 scope.orgWide(), scope.visibleUserIds(),
-                effectiveFrom, effectiveTo, normLocation, normCoe, q, pageable);
+                effectiveFrom, effectiveTo, workingDays, normLocation, normCoe, q, pageable);
     }
 
     private ScopeContext requireExecutiveScope() {
@@ -294,7 +308,8 @@ public class ExecutiveReportServiceImpl implements ExecutiveReportService {
             return null;
         }
         String normalized = locationCode.strip().toUpperCase(Locale.ROOT);
-        if (!JdbcExecutiveReportRepository.ALL_LOCATIONS_CODE.equals(normalized)
+        if (!AppConstants.ALL_LOCATIONS_CODE.equals(normalized)
+                && !AppConstants.NO_LOCATION_CODE.equals(normalized)
                 && !repository.existsLocationByCode(normalized)) {
             throw new ResourceNotFoundException("Location", locationCode);
         }
@@ -329,6 +344,28 @@ public class ExecutiveReportServiceImpl implements ExecutiveReportService {
             throw new ResourceNotFoundException("Designation", designationCode);
         }
         return normalized;
+    }
+
+    private static int countWorkingDays(LocalDate fromDate, LocalDate toDate) {
+        int count = 0;
+        for (LocalDate d = fromDate; !d.isAfter(toDate); d = d.plusDays(1)) {
+            if (d.getDayOfWeek() != DayOfWeek.SUNDAY) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static LocalDate resolveLastCutoffWorkingDay(ZonedDateTime nowIst) {
+        LocalDate date = nowIst.toLocalDate();
+        if (date.getDayOfWeek() != DayOfWeek.SUNDAY && !nowIst.toLocalTime().isBefore(DAILY_CUTOFF_IST)) {
+            return date;
+        }
+        LocalDate prev = date.minusDays(1);
+        while (prev.getDayOfWeek() == DayOfWeek.SUNDAY) {
+            prev = prev.minusDays(1);
+        }
+        return prev;
     }
 
     private static void validateSort(Sort sort, Set<String> allowedProperties, Class<?> targetClass) {

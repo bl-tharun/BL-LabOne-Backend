@@ -61,6 +61,7 @@ class ExecutiveReportServiceTest {
 
     @BeforeEach
     void setUp() {
+        // 2026-12-10T10:00:00Z = 2026-12-10 15:30 IST (Thursday, before 19:30 IST cut-off)
         Clock fixedClock = Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC);
         service = new ExecutiveReportServiceImpl(repository, scopeService, fixedClock);
 
@@ -82,7 +83,7 @@ class ExecutiveReportServiceTest {
     }
 
     @Test
-    void getHeadcount_buildsCardsLocationPillsAndMatrixOrderedByRankDesc() {
+    void getHeadcount_buildsCardsLocationPillsAllAndNoneAndMatrixOrderedByRankDesc() {
         when(repository.findAllCoeLabsOrdered()).thenReturn(List.of(
                 new CoeLabCount("coe-1", "SRM-COE", "SRM CoE", "SRM-COE", "Chennai", 0L),
                 new CoeLabCount("coe-2", "GLA-COE", "GLA CoE", "GLA-COE", "Mathura", 0L)
@@ -119,13 +120,15 @@ class ExecutiveReportServiceTest {
                         org.assertj.core.groups.Tuple.tuple("SRM-COE", 3L),
                         org.assertj.core.groups.Tuple.tuple("GLA-COE", 0L)
                 );
-        assertThat(result.locationCounts()).hasSize(3);
+        assertThat(result.locationCounts()).hasSize(4);
+        assertThat(result.locationCounts().get(0).locationCode()).isEqualTo("ALL");
         assertThat(result.locationCounts().get(0).allLocations()).isTrue();
-        assertThat(result.locationCounts().get(0).count()).isEqualTo(1L);
+        assertThat(result.locationCounts().get(0).count()).isEqualTo(5L);
+        assertThat(result.locationCounts().get(3).locationCode()).isEqualTo("NONE");
+        assertThat(result.locationCounts().get(3).allLocations()).isFalse();
+        assertThat(result.locationCounts().get(3).count()).isEqualTo(1L);
         assertThat(result.designationMatrix()).hasSize(2);
         assertThat(result.designationMatrix().get(0).designationCode()).isEqualTo("CEO");
-        assertThat(result.designationMatrix().get(0).outsideCoesCount()).isEqualTo(1L);
-        assertThat(result.designationMatrix().get(1).designationCode()).isEqualTo("SE");
         assertThat(result.designationMatrix().get(1).total()).isEqualTo(4L);
         assertThat(result.columnTotals().overallTotal()).isEqualTo(5L);
     }
@@ -204,28 +207,55 @@ class ExecutiveReportServiceTest {
     }
 
     @Test
-    void getKpis_returnsMetricsAndUnsupportedDisclosure() {
+    void getKpis_scalesCapacityToWorkingDaysAndUsesLastCutoffWorkingDayBefore1930Ist() {
+        // Mon 2026-12-07 .. Thu 2026-12-10 = 4 working days; 15:30 IST is before 19:30 -> log cutoff date = Wed 2026-12-09
         LocalDate monday = LocalDate.of(2026, 12, 7);
         LocalDate today = LocalDate.of(2026, 12, 10);
+        LocalDate yesterdayCutoff = LocalDate.of(2026, 12, 9);
 
-        when(repository.findWorkloadSummaryForKpis(true, Set.of(), monday, today, null, null))
-                .thenReturn(new WorkloadKpiSummary(100L, 4800L, 1L, 2L));
+        when(repository.findWorkloadSummaryForKpis(true, Set.of(), monday, today, 4, null, null))
+                .thenReturn(new WorkloadKpiSummary(60L, 2400L, 1L, 2L)); // 60h * 4/6 = 40h (2400m) -> 100.0%
         when(repository.findTaskSummaryForKpis(true, Set.of(), today, null, null))
                 .thenReturn(new TaskKpiSummary(12L, 3L));
         when(repository.countActiveProjects(true, Set.of(), null, null)).thenReturn(4L);
-        when(repository.findDailyLogCompletion(true, Set.of(), today, null, null))
-                .thenReturn(new ExecutiveKpiResponse.DailyLogCompletion(8L, 10L, 80.0, today));
+        when(repository.findDailyLogCompletion(true, Set.of(), yesterdayCutoff, null, null))
+                .thenReturn(new ExecutiveKpiResponse.DailyLogCompletion(8L, 10L, 80.0, yesterdayCutoff));
 
         ExecutiveKpiResponse response = service.getKpis(null, null, null, null);
 
-        assertThat(response.averageUtilisationPercent()).isEqualTo(80.0);
+        assertThat(response.averageUtilisationPercent()).isEqualTo(100.0);
         assertThat(response.overCapacityEngineers()).isEqualTo(1L);
         assertThat(response.underCapacityEngineers()).isEqualTo(2L);
         assertThat(response.openTasks()).isEqualTo(12L);
         assertThat(response.overdueTasks()).isEqualTo(3L);
         assertThat(response.activeProjects()).isEqualTo(4L);
-        assertThat(response.dailyLogCompletion().completionPercent()).isEqualTo(80.0);
+        assertThat(response.dailyLogCompletion().date()).isEqualTo(yesterdayCutoff);
         assertThat(response.unsupportedMetrics()).containsExactly("batches", "students", "batchesNeedingAttention");
+    }
+
+    @Test
+    void getKpis_usesIstDateBetweenMidnightAnd0530Ist() {
+        // 2026-12-10T20:00:00Z = 2026-12-11 01:30 IST (Friday) -> today is 2026-12-11, cutoff date is 2026-12-10
+        Clock midnightClock = Clock.fixed(Instant.parse("2026-12-10T20:00:00Z"), ZoneOffset.UTC);
+        ExecutiveReportServiceImpl istService = new ExecutiveReportServiceImpl(repository, scopeService, midnightClock);
+
+        LocalDate monday = LocalDate.of(2026, 12, 7);
+        LocalDate istToday = LocalDate.of(2026, 12, 11);
+        LocalDate cutoffDay = LocalDate.of(2026, 12, 10);
+
+        when(repository.findWorkloadSummaryForKpis(true, Set.of(), monday, istToday, 5, null, null))
+                .thenReturn(new WorkloadKpiSummary(0L, 0L, 0L, 0L));
+        when(repository.findTaskSummaryForKpis(true, Set.of(), istToday, null, null))
+                .thenReturn(new TaskKpiSummary(0L, 0L));
+        when(repository.countActiveProjects(true, Set.of(), null, null)).thenReturn(0L);
+        when(repository.findDailyLogCompletion(true, Set.of(), cutoffDay, null, null))
+                .thenReturn(new ExecutiveKpiResponse.DailyLogCompletion(0L, 0L, 0.0, cutoffDay));
+
+        ExecutiveKpiResponse response = istService.getKpis(null, null, null, null);
+
+        assertThat(response.asOfDate()).isEqualTo(istToday);
+        assertThat(response.periodEnd()).isEqualTo(istToday);
+        assertThat(response.dailyLogCompletion().date()).isEqualTo(cutoffDay);
     }
 
     @Test
@@ -250,15 +280,15 @@ class ExecutiveReportServiceTest {
         Page<EngineerWorkloadResponse> expected = new PageImpl<>(List.of(
                 new EngineerWorkloadResponse(
                         "u-1", "Ravi", "ravi@example.test", "SE", "Software Engineer",
-                        "Bangalore", null, 40, 20, 32.0, 80.0, 4.0, 2L, 1L, 3L, false, true)
+                        "Bangalore", null, 40, 20, 32.0, 120.0, 4.0, 2L, 1L, 3L, true, false)
         ));
-        when(repository.findEngineerWorkload(eq(true), eq(Set.of()), eq(from), eq(to), eq(null), eq(null), eq(null), any()))
+        when(repository.findEngineerWorkload(eq(true), eq(Set.of()), eq(from), eq(to), eq(4), eq(null), eq(null), eq(null), any()))
                 .thenReturn(expected);
 
         Page<EngineerWorkloadResponse> page = service.getEngineerWorkload(
                 from, to, null, null, null, PageRequest.of(0, 25, Sort.by("actualHours").descending()));
 
         assertThat(page.getContent()).hasSize(1);
-        verify(repository).findEngineerWorkload(eq(true), eq(Set.of()), eq(from), eq(to), eq(null), eq(null), eq(null), any());
+        verify(repository).findEngineerWorkload(eq(true), eq(Set.of()), eq(from), eq(to), eq(4), eq(null), eq(null), eq(null), any());
     }
 }

@@ -1,5 +1,6 @@
 package com.bridgelabz.labone.controller;
 
+import com.bridgelabz.labone.constant.AppConstants;
 import com.bridgelabz.labone.dto.response.reports.EngineerWorkloadResponse;
 import com.bridgelabz.labone.dto.response.reports.ExecutiveHeadcountResponse;
 import com.bridgelabz.labone.dto.response.reports.ExecutiveKpiResponse;
@@ -7,8 +8,6 @@ import com.bridgelabz.labone.dto.response.reports.HeadcountEmployeeItemResponse;
 import com.bridgelabz.labone.service.ExecutiveReportService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PagedModel;
@@ -28,7 +27,7 @@ import java.time.LocalDate;
  */
 @Tag(name = "Executive Reports", description = "Executive headcount, KPI, and workload reports (CEO, COO, CTO)")
 @RestController
-@RequestMapping("/api/v1/reports/executive")
+@RequestMapping(AppConstants.API + "/reports/executive")
 @PreAuthorize("hasAnyRole('CEO', 'COO', 'CTO')")
 public class ExecutiveReportController {
 
@@ -55,8 +54,6 @@ public class ExecutiveReportController {
             @RequestParam(required = false) Boolean outsideCoe,
             @RequestParam(required = false) String locationCode,
             @RequestParam(required = false) String q,
-            @RequestParam(required = false) @Min(0) Integer page,
-            @RequestParam(required = false) @Min(1) @Max(100) Integer size,
             @ParameterObject Pageable pageable) {
         return new PagedModel<>(executiveReportService.getHeadcountEmployees(
                 designationCode, coeCode, outsideCoe, locationCode, q, pageable));
@@ -80,8 +77,6 @@ public class ExecutiveReportController {
             @RequestParam(required = false) String locationCode,
             @RequestParam(required = false) String coeCode,
             @RequestParam(required = false) String q,
-            @RequestParam(required = false) @Min(0) Integer page,
-            @RequestParam(required = false) @Min(1) @Max(100) Integer size,
             @ParameterObject Pageable pageable) {
         return new PagedModel<>(executiveReportService.getEngineerWorkload(
                 fromDate, toDate, locationCode, coeCode, q, pageable));

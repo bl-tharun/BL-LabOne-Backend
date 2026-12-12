@@ -64,6 +64,7 @@ public interface ExecutiveReportRepository {
             Set<String> visibleUserIds,
             LocalDate fromDate,
             LocalDate toDate,
+            int workingDays,
             String locationCode,
             String coeCode);
 
@@ -92,6 +93,7 @@ public interface ExecutiveReportRepository {
             Set<String> visibleUserIds,
             LocalDate fromDate,
             LocalDate toDate,
+            int workingDays,
             String locationCode,
             String coeCode,
             String q,
