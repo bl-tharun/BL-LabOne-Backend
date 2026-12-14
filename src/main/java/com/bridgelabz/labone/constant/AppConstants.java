@@ -33,6 +33,9 @@ public final class AppConstants {
     public static final String HAS_ROLE_COE_LAB_ADMIN =
             "hasAnyRole('" + ROLE_CEO + "', '" + ROLE_CTO + "')";
 
+    public static final String ALL_LOCATIONS_CODE = "ALL";
+    public static final String NO_LOCATION_CODE = "NONE";
+
     /**
      * Dates are stored in UTC and shown in IST (NFR-10).
      */
