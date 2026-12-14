@@ -267,6 +267,14 @@ class ExecutiveReportServiceTest {
     }
 
     @Test
+    void getKpis_rangeOver93Days_throwsBusinessRule() {
+        assertThatThrownBy(() -> service.getKpis(
+                LocalDate.of(1, 1, 1), LocalDate.of(2026, 12, 14), null, null))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("93 days");
+    }
+
+    @Test
     void getEngineerWorkload_invalidSort_throwsPropertyReferenceException() {
         assertThatThrownBy(() -> service.getEngineerWorkload(
                 null, null, null, null, null, PageRequest.of(0, 25, Sort.by("unknownCol"))))

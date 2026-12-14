@@ -522,6 +522,9 @@ public class JdbcExecutiveReportRepository implements ExecutiveReportRepository 
                        u.capacity_hours
                 """).append(userFrom).append(whereClause).append(" ORDER BY ").append(orderBy);
 
+        // shortcut: a computed-column sort (utilisation, hours, tasks, projects) loads and aggregates every
+        // in-scope logging user, then pages in memory; fine at a few hundred users, move the sort into SQL
+        // (join the per-user aggregates, ORDER BY + LIMIT) before the NFR-01 load test.
         if (userLevelSortOnly) {
             userSql.append(" LIMIT :limit OFFSET :offset");
             params.addValue("limit", pageable.getPageSize());

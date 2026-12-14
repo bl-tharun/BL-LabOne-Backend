@@ -37,6 +37,7 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -59,6 +60,7 @@ public class ExecutiveReportServiceImpl implements ExecutiveReportService {
     );
     private static final String PERMISSION_VIEW_REPORTS = "VIEW_REPORTS";
     private static final int WORKING_DAYS_PER_WEEK = 6;
+    private static final int MAX_RANGE_DAYS = 93;
     private static final LocalTime DAILY_CUTOFF_IST = LocalTime.of(19, 30);
     private static final Set<String> ALLOWED_EMPLOYEE_SORTS = Set.of(
             "fullName", "email", "designationCode", "rank", "capacityHours", "locationName", "coeLabName"
@@ -347,6 +349,10 @@ public class ExecutiveReportServiceImpl implements ExecutiveReportService {
     }
 
     private static int countWorkingDays(LocalDate fromDate, LocalDate toDate) {
+        // Bounds the loop below and the timesheet aggregate the range drives.
+        if (ChronoUnit.DAYS.between(fromDate, toDate) >= MAX_RANGE_DAYS) {
+            throw new BusinessRuleException("Date range must be at most " + MAX_RANGE_DAYS + " days");
+        }
         int count = 0;
         for (LocalDate d = fromDate; !d.isAfter(toDate); d = d.plusDays(1)) {
             if (d.getDayOfWeek() != DayOfWeek.SUNDAY) {
