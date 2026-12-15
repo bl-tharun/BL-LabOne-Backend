@@ -5,6 +5,8 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Date;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -13,7 +15,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Portable MySQL/TiDB + PostgreSQL JDBC lookups against designation, project, and task tables.
+ * JDBC lookups and task-status transition sync against designation, project, task, and timesheet_day tables.
  */
 @Repository
 public class JdbcTimesheetReferenceRepository implements TimesheetReferenceRepository {
@@ -37,10 +39,24 @@ public class JdbcTimesheetReferenceRepository implements TimesheetReferenceRepos
     }
 
     @Override
-    public boolean existsProjectById(String projectId) {
-        Integer count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM project WHERE id = :id",
-                new MapSqlParameterSource("id", projectId),
+    public boolean isProjectAccessibleToUser(String projectId, String userId) {
+        Integer count = jdbc.queryForObject("""
+                SELECT COUNT(*)
+                  FROM project p
+                 WHERE p.id = :projectId
+                   AND (
+                       p.lead_id = :userId
+                       OR EXISTS (
+                           SELECT 1
+                             FROM project_member pm
+                            WHERE pm.project_id = p.id
+                              AND pm.user_id = :userId
+                       )
+                   )
+                """,
+                new MapSqlParameterSource()
+                        .addValue("projectId", projectId)
+                        .addValue("userId", userId),
                 Integer.class);
         return count != null && count > 0;
     }
@@ -48,11 +64,12 @@ public class JdbcTimesheetReferenceRepository implements TimesheetReferenceRepos
     @Override
     public Optional<TaskRef> findTaskById(String taskId) {
         List<TaskRef> rows = jdbc.query(
-                "SELECT id, project_id, status FROM task WHERE id = :id",
+                "SELECT id, project_id, assignee_id, status FROM task WHERE id = :id",
                 new MapSqlParameterSource("id", taskId),
                 (rs, rowNum) -> new TaskRef(
                         rs.getString("id"),
                         rs.getString("project_id"),
+                        rs.getString("assignee_id"),
                         rs.getString("status")));
         return rows.stream().findFirst();
     }
@@ -88,33 +105,81 @@ public class JdbcTimesheetReferenceRepository implements TimesheetReferenceRepos
     }
 
     @Override
-    public void syncTaskStatusFromEntry(String taskId, String workStatus, String description, String changedByUserId) {
+    public void insertDraftDayIfAbsent(String dayId, String userId, LocalDate workDate) {
+        jdbc.update("""
+                INSERT INTO timesheet_day (id, user_id, work_date, status, total_minutes)
+                VALUES (:id, :userId, :workDate, 'DRAFT', 0)
+                ON DUPLICATE KEY UPDATE id = id
+                """,
+                new MapSqlParameterSource()
+                        .addValue("id", dayId)
+                        .addValue("userId", userId)
+                        .addValue("workDate", Date.valueOf(workDate)));
+    }
+
+    @Override
+    public Optional<TaskStatusChange> syncTaskStatusFromEntry(
+            String taskId, String workStatus, String description, String changedByUserId) {
         if (taskId == null || workStatus == null) {
-            return;
+            return Optional.empty();
         }
-        Optional<TaskRef> currentOpt = findTaskById(taskId);
-        if (currentOpt.isEmpty()) {
-            return;
+        List<TaskDetails> rows = jdbc.query(
+                "SELECT id, title, status, blocked_reason, version FROM task WHERE id = :id FOR UPDATE",
+                new MapSqlParameterSource("id", taskId),
+                (rs, rowNum) -> new TaskDetails(
+                        rs.getString("id"),
+                        rs.getString("title"),
+                        rs.getString("status"),
+                        rs.getString("blocked_reason"),
+                        rs.getInt("version")));
+        if (rows.isEmpty()) {
+            return Optional.empty();
         }
-        TaskRef current = currentOpt.get();
-        String nextStatus = switch (workStatus) {
-            case "COMPLETED" -> "IN_REVIEW";
-            case "BLOCKED" -> "BLOCKED";
-            case "IN_PROGRESS" -> "IN_PROGRESS";
-            default -> null;
-        };
+        TaskDetails current = rows.get(0);
+        String nextStatus = resolveNextTaskStatus(current.status(), workStatus);
         if (nextStatus == null || nextStatus.equals(current.status())) {
-            return;
+            return Optional.empty();
         }
-        MapSqlParameterSource updateParams = new MapSqlParameterSource()
-                .addValue("id", taskId)
-                .addValue("status", nextStatus)
-                .addValue("blockedReason", "BLOCKED".equals(nextStatus) ? description : null);
+
+        String nextBlockedReason = "BLOCKED".equals(nextStatus)
+                ? description
+                : ("BLOCKED".equals(current.status()) ? null : current.blockedReason());
+
         if ("BLOCKED".equals(nextStatus)) {
-            jdbc.update("UPDATE task SET status = :status, blocked_reason = :blockedReason WHERE id = :id", updateParams);
+            jdbc.update("""
+                    UPDATE task
+                       SET status = :status,
+                           blocked_reason = :blockedReason,
+                           version = version + 1
+                     WHERE id = :id
+                    """,
+                    new MapSqlParameterSource()
+                            .addValue("id", taskId)
+                            .addValue("status", nextStatus)
+                            .addValue("blockedReason", nextBlockedReason));
+        } else if ("BLOCKED".equals(current.status())) {
+            jdbc.update("""
+                    UPDATE task
+                       SET status = :status,
+                           blocked_reason = NULL,
+                           version = version + 1
+                     WHERE id = :id
+                    """,
+                    new MapSqlParameterSource()
+                            .addValue("id", taskId)
+                            .addValue("status", nextStatus));
         } else {
-            jdbc.update("UPDATE task SET status = :status WHERE id = :id", updateParams);
+            jdbc.update("""
+                    UPDATE task
+                       SET status = :status,
+                           version = version + 1
+                     WHERE id = :id
+                    """,
+                    new MapSqlParameterSource()
+                            .addValue("id", taskId)
+                            .addValue("status", nextStatus));
         }
+
         jdbc.update("""
                 INSERT INTO task_status_history (task_id, from_status, to_status, source, note, changed_by)
                 VALUES (:taskId, :fromStatus, :toStatus, 'TIMESHEET', :note, :changedBy)
@@ -125,5 +190,50 @@ public class JdbcTimesheetReferenceRepository implements TimesheetReferenceRepos
                         .addValue("toStatus", nextStatus)
                         .addValue("note", description)
                         .addValue("changedBy", changedByUserId));
+
+        return Optional.of(new TaskStatusChange(
+                current.id(),
+                current.title(),
+                current.status(),
+                nextStatus,
+                current.blockedReason(),
+                nextBlockedReason,
+                current.version(),
+                current.version() + 1));
+    }
+
+    private static String resolveNextTaskStatus(String currentStatus, String workStatus) {
+        if (currentStatus == null || workStatus == null) {
+            return null;
+        }
+        return switch (currentStatus) {
+            case "TODO" -> switch (workStatus) {
+                case "IN_PROGRESS" -> "IN_PROGRESS";
+                case "COMPLETED" -> "IN_REVIEW";
+                case "BLOCKED" -> "BLOCKED";
+                default -> null;
+            };
+            case "IN_PROGRESS" -> switch (workStatus) {
+                case "COMPLETED" -> "IN_REVIEW";
+                case "BLOCKED" -> "BLOCKED";
+                default -> null;
+            };
+            case "BLOCKED" -> switch (workStatus) {
+                case "IN_PROGRESS" -> "IN_PROGRESS";
+                case "COMPLETED" -> "IN_REVIEW";
+                default -> null;
+            };
+            case "IN_REVIEW", "DONE" -> null;
+            default -> null;
+        };
+    }
+
+    private record TaskDetails(
+            String id,
+            String title,
+            String status,
+            String blockedReason,
+            int version
+    ) {
     }
 }

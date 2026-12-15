@@ -17,11 +17,15 @@ import com.bridgelabz.labone.repository.TimesheetDayRepository;
 import com.bridgelabz.labone.repository.TimesheetEntryRepository;
 import com.bridgelabz.labone.repository.TimesheetReferenceRepository;
 import com.bridgelabz.labone.repository.TimesheetReferenceRepository.TaskRef;
+import com.bridgelabz.labone.repository.TimesheetReferenceRepository.TaskStatusChange;
 import com.bridgelabz.labone.service.AuditService;
 import com.bridgelabz.labone.service.ScopeService;
 import com.bridgelabz.labone.service.TimesheetService;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
@@ -35,11 +39,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Enforces TS-02, TS-03, TS-05, TS-08, AUTH-04, AUD-01, and NFR-10 (IST working week Mon-Sat)
- * with pessimistic row locking on timesheet_day.
+ * with READ_COMMITTED isolation and pessimistic row locking on timesheet_day.
  */
 @Service
 public class TimesheetServiceImpl implements TimesheetService {
@@ -51,6 +57,7 @@ public class TimesheetServiceImpl implements TimesheetService {
 
     private static final String ENTITY_TIMESHEET_DAY = "timesheet_day";
     private static final String ENTITY_TIMESHEET_ENTRY = "timesheet_entry";
+    private static final String ENTITY_TASK = "task";
     private static final String ACTION_SUBMIT = "SUBMIT";
 
     private static final int MIN_ENTRY_MINUTES = 30;
@@ -72,6 +79,9 @@ public class TimesheetServiceImpl implements TimesheetService {
     private final ScopeService scopeService;
     private final AuditService auditService;
     private final Clock clock;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     public TimesheetServiceImpl(
             TimesheetDayRepository dayRepository,
@@ -136,22 +146,13 @@ public class TimesheetServiceImpl implements TimesheetService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public TimesheetEntryResponse addEntry(LocalDate date, TimesheetEntryRequest request) {
         ScopeContext scope = requireLoggingUser();
         validateWorkDate(date);
-        ValidatedEntry validated = validateEntryRequest(request);
+        ValidatedEntry validated = validateEntryRequest(request, scope.userId());
 
-        TimesheetDay day = dayRepository.findForUpdateByUserIdAndWorkDate(scope.userId(), date)
-                .orElseGet(() -> {
-                    TimesheetDay created = new TimesheetDay();
-                    created.setUserId(scope.userId());
-                    created.setWorkDate(date);
-                    created.setStatus(STATUS_DRAFT);
-                    created.setTotalMinutes(0);
-                    return dayRepository.saveAndFlush(created);
-                });
-
+        TimesheetDay day = lockOrCreateDraftDay(scope.userId(), date);
         requireEditableDay(day);
 
         long existingTotal = entryRepository.sumMinutesByTimesheetDayId(day.getId());
@@ -177,8 +178,7 @@ public class TimesheetServiceImpl implements TimesheetService {
         dayRepository.save(day);
 
         if (validated.taskId() != null && validated.workStatus() != null) {
-            referenceRepository.syncTaskStatusFromEntry(
-                    validated.taskId(), validated.workStatus(), validated.description(), scope.userId());
+            syncTaskAndAudit(validated.taskId(), validated.workStatus(), validated.description(), scope.userId());
         }
 
         TimesheetEntryResponse response = enrichSingleEntry(saved);
@@ -188,15 +188,25 @@ public class TimesheetServiceImpl implements TimesheetService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public TimesheetEntryResponse updateEntry(String entryId, TimesheetEntryRequest request) {
         ScopeContext scope = requireLoggingUser();
         TimesheetEntry entry = findOwnedEntryOrThrow(entryId, scope.userId());
-        ValidatedEntry validated = validateEntryRequest(request);
+        ValidatedEntry validated = validateEntryRequest(request, scope.userId());
 
         TimesheetDay day = dayRepository.findForUpdateById(entry.getTimesheetDayId())
                 .orElseThrow(() -> new ResourceNotFoundException("TimesheetDay", entry.getTimesheetDayId()));
         requireEditableDay(day);
+
+        if (entityManager != null) {
+            entityManager.refresh(entry);
+        }
+        if (!scope.userId().equals(entry.getUserId())) {
+            throw new ResourceNotFoundException("TimesheetEntry", entryId);
+        }
+
+        String previousTaskId = entry.getTaskId();
+        String previousWorkStatus = entry.getWorkStatus();
 
         long currentDayTotal = entryRepository.sumMinutesByTimesheetDayId(day.getId());
         int oldMinutes = entry.getMinutes() != null ? entry.getMinutes() : 0;
@@ -217,9 +227,10 @@ public class TimesheetServiceImpl implements TimesheetService {
         day.setTotalMinutes((int) entryRepository.sumMinutesByTimesheetDayId(day.getId()));
         dayRepository.save(day);
 
-        if (validated.taskId() != null && validated.workStatus() != null) {
-            referenceRepository.syncTaskStatusFromEntry(
-                    validated.taskId(), validated.workStatus(), validated.description(), scope.userId());
+        boolean taskOrStatusChanged = !Objects.equals(previousTaskId, validated.taskId())
+                || !Objects.equals(previousWorkStatus, validated.workStatus());
+        if (validated.taskId() != null && validated.workStatus() != null && taskOrStatusChanged) {
+            syncTaskAndAudit(validated.taskId(), validated.workStatus(), validated.description(), scope.userId());
         }
 
         TimesheetEntryResponse after = enrichSingleEntry(saved);
@@ -229,7 +240,7 @@ public class TimesheetServiceImpl implements TimesheetService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deleteEntry(String entryId) {
         ScopeContext scope = requireLoggingUser();
         TimesheetEntry entry = findOwnedEntryOrThrow(entryId, scope.userId());
@@ -237,6 +248,13 @@ public class TimesheetServiceImpl implements TimesheetService {
         TimesheetDay day = dayRepository.findForUpdateById(entry.getTimesheetDayId())
                 .orElseThrow(() -> new ResourceNotFoundException("TimesheetDay", entry.getTimesheetDayId()));
         requireEditableDay(day);
+
+        if (entityManager != null) {
+            entityManager.refresh(entry);
+        }
+        if (!scope.userId().equals(entry.getUserId())) {
+            throw new ResourceNotFoundException("TimesheetEntry", entryId);
+        }
 
         TimesheetEntryResponse before = enrichSingleEntry(entry);
         entryRepository.delete(entry);
@@ -250,7 +268,7 @@ public class TimesheetServiceImpl implements TimesheetService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public TimesheetDayResponse submitDay(LocalDate date, TimesheetSubmitRequest request) {
         ScopeContext scope = requireLoggingUser();
         validateWorkDate(date);
@@ -275,20 +293,54 @@ public class TimesheetServiceImpl implements TimesheetService {
             throw new BusinessRuleException("Daily total cannot exceed 960 minutes (16 hours)");
         }
 
-        TimesheetDayResponse before = toDayResponse(day, List.of());
+        List<TimesheetEntryResponse> entryResponses = enrichEntries(entries);
+        TimesheetDayResponse before = toDayResponse(day, entryResponses);
+
         day.setTotalMinutes(totalMinutes);
         day.setStatus(STATUS_SUBMITTED);
         day.setSubmittedAt(Instant.now(clock));
         day.setBlockers(request != null ? normalizeOptional(request.getBlockers()) : null);
         day.setNextPlan(request != null ? normalizeOptional(request.getNextPlan()) : null);
+        day.setReviewerId(null);
+        day.setReviewedAt(null);
+        day.setReviewNote(null);
 
         TimesheetDay saved = dayRepository.save(day);
-        List<TimesheetEntryResponse> entryResponses = enrichEntries(entries);
         TimesheetDayResponse after = toDayResponse(saved, entryResponses);
 
         auditService.log(ACTION_SUBMIT, ENTITY_TIMESHEET_DAY, saved.getId(), scope.userId(),
                 "Timesheet day submitted for " + date + " (" + totalMinutes + " min)", before, after);
         return after;
+    }
+
+    private TimesheetDay lockOrCreateDraftDay(String userId, LocalDate date) {
+        TimesheetDay existing = dayRepository.findForUpdateByUserIdAndWorkDate(userId, date).orElse(null);
+        if (existing != null) {
+            return existing;
+        }
+        String candidateDayId = UUID.randomUUID().toString();
+        referenceRepository.insertDraftDayIfAbsent(candidateDayId, userId, date);
+        TimesheetDay locked = dayRepository.findForUpdateByUserIdAndWorkDate(userId, date)
+                .orElseThrow(() -> new ResourceNotFoundException("TimesheetDay", date.toString()));
+        if (candidateDayId.equals(locked.getId())) {
+            TimesheetDayResponse createdSnapshot = toDayResponse(locked, List.of());
+            auditService.log(AuditConstants.CREATE, ENTITY_TIMESHEET_DAY, locked.getId(), userId,
+                    "Timesheet day created for " + date, null, createdSnapshot);
+        }
+        return locked;
+    }
+
+    private void syncTaskAndAudit(String taskId, String workStatus, String description, String userId) {
+        referenceRepository.syncTaskStatusFromEntry(taskId, workStatus, description, userId)
+                .ifPresent(change -> auditService.log(
+                        AuditConstants.UPDATE,
+                        ENTITY_TASK,
+                        change.taskId(),
+                        userId,
+                        "Task status updated from " + change.oldStatus() + " to " + change.newStatus()
+                                + " via timesheet entry",
+                        new TaskAuditSnapshot(change.oldStatus(), change.oldBlockedReason(), change.oldVersion()),
+                        new TaskAuditSnapshot(change.newStatus(), change.newBlockedReason(), change.newVersion())));
     }
 
     private ScopeContext requireLoggingUser() {
@@ -330,7 +382,7 @@ public class TimesheetServiceImpl implements TimesheetService {
         }
     }
 
-    private ValidatedEntry validateEntryRequest(TimesheetEntryRequest request) {
+    private ValidatedEntry validateEntryRequest(TimesheetEntryRequest request, String userId) {
         if (request == null) {
             throw new BusinessRuleException("Timesheet entry request is required");
         }
@@ -370,7 +422,7 @@ public class TimesheetServiceImpl implements TimesheetService {
             throw new BusinessRuleException("taskId is required when workStatus is provided");
         }
 
-        if (projectId != null && !referenceRepository.existsProjectById(projectId)) {
+        if (projectId != null && !referenceRepository.isProjectAccessibleToUser(projectId, userId)) {
             throw new ResourceNotFoundException("Project", projectId);
         }
         if (taskId != null) {
@@ -378,6 +430,9 @@ public class TimesheetServiceImpl implements TimesheetService {
                     .orElseThrow(() -> new ResourceNotFoundException("Task", taskId));
             if (!projectId.equals(task.projectId())) {
                 throw new BusinessRuleException("Task does not belong to the specified project");
+            }
+            if (workStatus != null && !userId.equals(task.assigneeId())) {
+                throw new BusinessRuleException("Only the task's assignee can update its status");
             }
         }
 
@@ -472,5 +527,8 @@ public class TimesheetServiceImpl implements TimesheetService {
             String workStatus,
             String description
     ) {
+    }
+
+    private record TaskAuditSnapshot(String status, String blockedReason, int version) {
     }
 }
