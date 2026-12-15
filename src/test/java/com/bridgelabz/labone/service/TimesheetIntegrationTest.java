@@ -13,12 +13,20 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.time.DayOfWeek;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +62,12 @@ class TimesheetIntegrationTest extends IntegrationTest {
 
     @Autowired
     private TimesheetService timesheetService;
+
+    @Autowired
+    private JwtEncoder appJwtEncoder;
+
+    @Autowired
+    private ObjectMapper objectMapper;
 
     private MockMvc mvc;
     private String seId;
@@ -141,9 +155,10 @@ class TimesheetIntegrationTest extends IntegrationTest {
 
     @Test
     void fullLifecycleProjectWorkChecksTaskHistoryAuditAndResubmitClearsReview() throws Exception {
-        authenticateAs(seId, "SE", true);
+        String seToken = bearerFor(seId);
 
         String createResp = mvc.perform(post("/api/v1/timesheets/me/" + workDate + "/entries")
+                        .header("Authorization", "Bearer " + seToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"activityType":"PROJECT_WORK","projectId":"%s","taskId":"%s",
@@ -155,7 +170,7 @@ class TimesheetIntegrationTest extends IntegrationTest {
                 .andExpect(jsonPath("$.taskTitle").value("Own Task"))
                 .andReturn().getResponse().getContentAsString();
 
-        String entryId = createResp.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
+        String entryId = objectMapper.readTree(createResp).get("id").asString();
 
         Map<String, Object> taskAfterAdd = jdbc.queryForMap(
                 "SELECT status, version FROM task WHERE id = ?", ownTaskId);
@@ -178,6 +193,7 @@ class TimesheetIntegrationTest extends IntegrationTest {
 
         // Update entry to COMPLETED -> IN_REVIEW
         mvc.perform(put("/api/v1/timesheet-entries/" + entryId)
+                        .header("Authorization", "Bearer " + seToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"activityType":"PROJECT_WORK","projectId":"%s","taskId":"%s",
@@ -199,6 +215,7 @@ class TimesheetIntegrationTest extends IntegrationTest {
 
         // Typo fix keeping same taskId and COMPLETED workStatus must NOT move the task back to IN_REVIEW
         mvc.perform(put("/api/v1/timesheet-entries/" + entryId)
+                        .header("Authorization", "Bearer " + seToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"activityType":"PROJECT_WORK","projectId":"%s","taskId":"%s",
@@ -211,6 +228,7 @@ class TimesheetIntegrationTest extends IntegrationTest {
 
         // Resubmit clears old review fields and keeps entries in audit snapshots
         mvc.perform(post("/api/v1/timesheets/me/" + workDate + "/submit")
+                        .header("Authorization", "Bearer " + seToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"blockers\":\"None\",\"nextPlan\":\"Code review\"}"))
                 .andExpect(status().isOk())
@@ -223,16 +241,19 @@ class TimesheetIntegrationTest extends IntegrationTest {
                 String.class, seId);
         assertThat(submitBeforeData).contains("Fixed typo in summary").contains("Fix note");
 
-        mvc.perform(delete("/api/v1/timesheet-entries/" + entryId))
+        mvc.perform(delete("/api/v1/timesheet-entries/" + entryId)
+                        .header("Authorization", "Bearer " + seToken))
                 .andExpect(status().isConflict());
     }
 
     @Test
     void projectMembershipAssigneeAndCrossUserGuardsAreEnforced() throws Exception {
-        authenticateAs(seId, "SE", true);
+        String seToken = bearerFor(seId);
+        String otherSeToken = bearerFor(otherSeId);
 
         // Non-member of otherProjectId -> 404
         mvc.perform(post("/api/v1/timesheets/me/" + workDate + "/entries")
+                        .header("Authorization", "Bearer " + seToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"activityType":"PROJECT_WORK","projectId":"%s","minutes":60,"description":"Unauthorized project"}
@@ -241,6 +262,7 @@ class TimesheetIntegrationTest extends IntegrationTest {
 
         // Member logging on someone else's task WITH workStatus -> 422
         mvc.perform(post("/api/v1/timesheets/me/" + workDate + "/entries")
+                        .header("Authorization", "Bearer " + seToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"activityType":"PROJECT_WORK","projectId":"%s","taskId":"%s",
@@ -250,6 +272,7 @@ class TimesheetIntegrationTest extends IntegrationTest {
 
         // Member logging on someone else's task WITHOUT workStatus -> 201 and task unchanged
         String createdResp = mvc.perform(post("/api/v1/timesheets/me/" + workDate + "/entries")
+                        .header("Authorization", "Bearer " + seToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"activityType":"PROJECT_WORK","projectId":"%s","taskId":"%s",
@@ -257,27 +280,29 @@ class TimesheetIntegrationTest extends IntegrationTest {
                                 """.formatted(projectId, otherUserTaskId)))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
-        String seEntryId = createdResp.replaceAll(".*\"id\":\"([^\"]+)\".*", "$1");
+        String seEntryId = objectMapper.readTree(createdResp).get("id").asString();
 
         assertThat(jdbc.queryForObject("SELECT status FROM task WHERE id = ?", String.class, otherUserTaskId))
                 .isEqualTo("TODO");
 
         // Another user attempting PUT or DELETE on seId's entry -> 404
-        authenticateAs(otherSeId, "SE", true);
         mvc.perform(put("/api/v1/timesheet-entries/" + seEntryId)
+                        .header("Authorization", "Bearer " + otherSeToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"activityType\":\"MEETING\",\"minutes\":60,\"description\":\"Tamper\"}"))
                 .andExpect(status().isNotFound());
-        mvc.perform(delete("/api/v1/timesheet-entries/" + seEntryId))
+        mvc.perform(delete("/api/v1/timesheet-entries/" + seEntryId)
+                        .header("Authorization", "Bearer " + otherSeToken))
                 .andExpect(status().isNotFound());
     }
 
     @Test
     void blockedTaskClearsReasonAndInReviewOrDoneStayUnchanged() throws Exception {
-        authenticateAs(seId, "SE", true);
+        String seToken = bearerFor(seId);
 
         // BLOCKED -> IN_PROGRESS clears blocked_reason while history keeps note
         mvc.perform(post("/api/v1/timesheets/me/" + workDate + "/entries")
+                        .header("Authorization", "Bearer " + seToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"activityType":"PROJECT_WORK","projectId":"%s","taskId":"%s",
@@ -292,6 +317,7 @@ class TimesheetIntegrationTest extends IntegrationTest {
 
         // IN_REVIEW and DONE tasks stay untouched when entries specify workStatus
         mvc.perform(post("/api/v1/timesheets/me/" + workDate + "/entries")
+                        .header("Authorization", "Bearer " + seToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"activityType":"PROJECT_WORK","projectId":"%s","taskId":"%s",
@@ -299,6 +325,7 @@ class TimesheetIntegrationTest extends IntegrationTest {
                                 """.formatted(projectId, inReviewTaskId)))
                 .andExpect(status().isCreated());
         mvc.perform(post("/api/v1/timesheets/me/" + workDate + "/entries")
+                        .header("Authorization", "Bearer " + seToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"activityType":"PROJECT_WORK","projectId":"%s","taskId":"%s",
@@ -389,10 +416,17 @@ class TimesheetIntegrationTest extends IntegrationTest {
 
     @Test
     void nonLoggingCeoGets403() throws Exception {
-        authenticateAs(ceoId, "CEO", false);
-
-        mvc.perform(get("/api/v1/timesheets/me"))
+        mvc.perform(get("/api/v1/timesheets/me")
+                        .header("Authorization", "Bearer " + bearerFor(ceoId)))
                 .andExpect(status().isForbidden());
+    }
+
+    private String bearerFor(String userId) {
+        Instant now = Instant.now();
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .subject(userId).issuedAt(now).expiresAt(now.plus(Duration.ofHours(1))).build();
+        return appJwtEncoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+                .getTokenValue();
     }
 
     private void insertTask(

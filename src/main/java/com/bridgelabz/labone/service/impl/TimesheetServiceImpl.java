@@ -23,10 +23,15 @@ import com.bridgelabz.labone.service.ScopeService;
 import com.bridgelabz.labone.service.TimesheetService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.DayOfWeek;
@@ -42,6 +47,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
  * Enforces TS-02, TS-03, TS-05, TS-08, AUTH-04, AUD-01, and NFR-10 (IST working week Mon-Sat)
@@ -79,6 +85,7 @@ public class TimesheetServiceImpl implements TimesheetService {
     private final ScopeService scopeService;
     private final AuditService auditService;
     private final Clock clock;
+    private final TransactionTemplate readCommittedTx;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -90,12 +97,34 @@ public class TimesheetServiceImpl implements TimesheetService {
             ScopeService scopeService,
             AuditService auditService,
             Clock clock) {
+        this(dayRepository, entryRepository, referenceRepository, scopeService, auditService, clock, null);
+    }
+
+    @Autowired
+    public TimesheetServiceImpl(
+            TimesheetDayRepository dayRepository,
+            TimesheetEntryRepository entryRepository,
+            TimesheetReferenceRepository referenceRepository,
+            ScopeService scopeService,
+            AuditService auditService,
+            Clock clock,
+            ObjectProvider<PlatformTransactionManager> transactionManagerProvider) {
         this.dayRepository = dayRepository;
         this.entryRepository = entryRepository;
         this.referenceRepository = referenceRepository;
         this.scopeService = scopeService;
         this.auditService = auditService;
         this.clock = clock;
+        PlatformTransactionManager txManager = transactionManagerProvider != null
+                ? transactionManagerProvider.getIfAvailable()
+                : null;
+        if (txManager != null) {
+            this.readCommittedTx = new TransactionTemplate(txManager);
+            this.readCommittedTx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+            this.readCommittedTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+        } else {
+            this.readCommittedTx = null;
+        }
     }
 
     @Override
@@ -146,13 +175,44 @@ public class TimesheetServiceImpl implements TimesheetService {
     }
 
     @Override
-    @Transactional(isolation = Isolation.READ_COMMITTED)
     public TimesheetEntryResponse addEntry(LocalDate date, TimesheetEntryRequest request) {
         ScopeContext scope = requireLoggingUser();
         validateWorkDate(date);
         ValidatedEntry validated = validateEntryRequest(request, scope.userId());
 
-        TimesheetDay day = lockOrCreateDraftDay(scope.userId(), date);
+        // Attempt 1: lock and update immediately when timesheet_day already exists.
+        TimesheetEntryResponse existingDayResult = executeInReadCommitted(
+                () -> tryAddToExistingLockedDay(scope.userId(), date, validated, null));
+        if (existingDayResult != null) {
+            return existingDayResult;
+        }
+
+        // Day did not exist yet: commit an idempotent draft day in its own short transaction first so
+        // concurrent first-entry requests start their locking transaction after the row is committed.
+        String candidateDayId = UUID.randomUUID().toString();
+        executeInReadCommitted(() -> {
+            referenceRepository.insertDraftDayIfAbsent(candidateDayId, scope.userId(), date);
+            return null;
+        });
+
+        return executeInReadCommitted(
+                () -> tryAddToExistingLockedDay(scope.userId(), date, validated, candidateDayId));
+    }
+
+    private TimesheetEntryResponse tryAddToExistingLockedDay(
+            String userId, LocalDate date, ValidatedEntry validated, String expectedCreatedDayId) {
+        TimesheetDay day = expectedCreatedDayId == null
+                ? dayRepository.findForUpdateByUserIdAndWorkDate(userId, date).orElse(null)
+                : dayRepository.findForUpdateByUserIdAndWorkDate(userId, date)
+                        .orElseThrow(() -> new ResourceNotFoundException("TimesheetDay", date.toString()));
+        if (day == null) {
+            return null;
+        }
+        if (expectedCreatedDayId != null && expectedCreatedDayId.equals(day.getId())) {
+            TimesheetDayResponse createdSnapshot = toDayResponse(day, List.of());
+            auditService.log(AuditConstants.CREATE, ENTITY_TIMESHEET_DAY, day.getId(), userId,
+                    "Timesheet day created for " + date, null, createdSnapshot);
+        }
         requireEditableDay(day);
 
         long existingTotal = entryRepository.sumMinutesByTimesheetDayId(day.getId());
@@ -163,7 +223,7 @@ public class TimesheetServiceImpl implements TimesheetService {
 
         TimesheetEntry entry = new TimesheetEntry();
         entry.setTimesheetDayId(day.getId());
-        entry.setUserId(scope.userId());
+        entry.setUserId(userId);
         entry.setWorkDate(date);
         entry.setActivityType(validated.activityType());
         entry.setProjectId(validated.projectId());
@@ -178,13 +238,20 @@ public class TimesheetServiceImpl implements TimesheetService {
         dayRepository.save(day);
 
         if (validated.taskId() != null && validated.workStatus() != null) {
-            syncTaskAndAudit(validated.taskId(), validated.workStatus(), validated.description(), scope.userId());
+            syncTaskAndAudit(validated.taskId(), validated.workStatus(), validated.description(), userId);
         }
 
         TimesheetEntryResponse response = enrichSingleEntry(saved);
-        auditService.log(AuditConstants.CREATE, ENTITY_TIMESHEET_ENTRY, saved.getId(), scope.userId(),
+        auditService.log(AuditConstants.CREATE, ENTITY_TIMESHEET_ENTRY, saved.getId(), userId,
                 "Timesheet entry added for " + date + " (" + saved.getMinutes() + " min)", null, response);
         return response;
+    }
+
+    private <T> T executeInReadCommitted(Supplier<T> action) {
+        if (readCommittedTx == null) {
+            return action.get();
+        }
+        return readCommittedTx.execute(status -> action.get());
     }
 
     @Override
@@ -313,22 +380,7 @@ public class TimesheetServiceImpl implements TimesheetService {
         return after;
     }
 
-    private TimesheetDay lockOrCreateDraftDay(String userId, LocalDate date) {
-        TimesheetDay existing = dayRepository.findForUpdateByUserIdAndWorkDate(userId, date).orElse(null);
-        if (existing != null) {
-            return existing;
-        }
-        String candidateDayId = UUID.randomUUID().toString();
-        referenceRepository.insertDraftDayIfAbsent(candidateDayId, userId, date);
-        TimesheetDay locked = dayRepository.findForUpdateByUserIdAndWorkDate(userId, date)
-                .orElseThrow(() -> new ResourceNotFoundException("TimesheetDay", date.toString()));
-        if (candidateDayId.equals(locked.getId())) {
-            TimesheetDayResponse createdSnapshot = toDayResponse(locked, List.of());
-            auditService.log(AuditConstants.CREATE, ENTITY_TIMESHEET_DAY, locked.getId(), userId,
-                    "Timesheet day created for " + date, null, createdSnapshot);
-        }
-        return locked;
-    }
+
 
     private void syncTaskAndAudit(String taskId, String workStatus, String description, String userId) {
         referenceRepository.syncTaskStatusFromEntry(taskId, workStatus, description, userId)

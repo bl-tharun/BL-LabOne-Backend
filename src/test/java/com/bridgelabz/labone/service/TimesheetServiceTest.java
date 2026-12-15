@@ -23,7 +23,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -33,12 +37,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -432,6 +439,52 @@ class TimesheetServiceTest {
         assertThat(res.projectName()).isNull();
         assertThat(res.taskId()).isNull();
         assertThat(res.taskTitle()).isNull();
+    }
+
+    @Test
+    void addEntry_withTransactionManager_usesReadCommittedAndAuditsWinningDayCreator() {
+        PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
+        when(txManager.getTransaction(any(TransactionDefinition.class)))
+                .thenAnswer(inv -> {
+                    TransactionDefinition def = inv.getArgument(0);
+                    assertThat(def.getIsolationLevel()).isEqualTo(TransactionDefinition.ISOLATION_READ_COMMITTED);
+                    return new SimpleTransactionStatus();
+                });
+
+        @SuppressWarnings("unchecked")
+        ObjectProvider<PlatformTransactionManager> txProvider = mock(ObjectProvider.class);
+        when(txProvider.getIfAvailable()).thenReturn(txManager);
+
+        Clock fixedClock = Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC);
+        TimesheetServiceImpl txService = new TimesheetServiceImpl(
+                dayRepository, entryRepository, referenceRepository, scopeService, auditService, fixedClock, txProvider);
+
+        AtomicReference<String> insertedId = new AtomicReference<>();
+        doAnswer(inv -> {
+            insertedId.set(inv.getArgument(0));
+            return null;
+        }).when(referenceRepository).insertDraftDayIfAbsent(any(), eq("se-1"), eq(thursday));
+
+        when(dayRepository.findForUpdateByUserIdAndWorkDate("se-1", thursday))
+                .thenReturn(Optional.empty())
+                .thenAnswer(inv -> Optional.of(draftDay(insertedId.get(), thursday, 0)));
+        when(entryRepository.sumMinutesByTimesheetDayId(any())).thenReturn(0L, 60L);
+        when(entryRepository.saveAndFlush(any(TimesheetEntry.class))).thenAnswer(inv -> {
+            TimesheetEntry e = inv.getArgument(0);
+            e.setId("entry-tx-1");
+            return e;
+        });
+
+        TimesheetEntryResponse res = txService.addEntry(thursday, validMeetingRequest((short) 60));
+
+        assertThat(res.id()).isEqualTo("entry-tx-1");
+        assertThat(res.timesheetDayId()).isEqualTo(insertedId.get());
+        verify(txManager, times(3)).getTransaction(any(TransactionDefinition.class));
+        verify(txManager, times(3)).commit(any());
+        verify(auditService).log(eq("CREATE"), eq("timesheet_day"), eq(insertedId.get()), eq("se-1"),
+                any(), eq(null), any());
+        verify(auditService).log(eq("CREATE"), eq("timesheet_entry"), eq("entry-tx-1"), eq("se-1"),
+                any(), eq(null), any());
     }
 
     private static TimesheetEntryRequest validMeetingRequest(short minutes) {
