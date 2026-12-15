@@ -14,6 +14,6 @@ public interface TimesheetEntryRepository extends JpaRepository<TimesheetEntry, 
 
     List<TimesheetEntry> findByTimesheetDayIdInOrderByWorkDateAscCreatedAtAsc(Collection<String> timesheetDayIds);
 
-    @Query("SELECT COALESCE(SUM(e.minutes), 0) FROM TimesheetEntry e WHERE e.timesheetDayId = :dayId")
-    int sumMinutesByTimesheetDayId(@Param("dayId") String dayId);
+    @Query("SELECT COALESCE(SUM(e.minutes), 0L) FROM TimesheetEntry e WHERE e.timesheetDayId = :dayId")
+    long sumMinutesByTimesheetDayId(@Param("dayId") String dayId);
 }

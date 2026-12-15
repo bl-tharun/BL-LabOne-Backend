@@ -116,7 +116,7 @@ class TimesheetServiceTest {
 
         TimesheetDay day = draftDay("day-1", thursday, 900);
         when(dayRepository.findForUpdateByUserIdAndWorkDate("se-1", thursday)).thenReturn(Optional.of(day));
-        when(entryRepository.sumMinutesByTimesheetDayId("day-1")).thenReturn(900);
+        when(entryRepository.sumMinutesByTimesheetDayId("day-1")).thenReturn(900L);
 
         assertThatThrownBy(() -> service.addEntry(thursday, validMeetingRequest((short) 90)))
                 .isInstanceOf(BusinessRuleException.class)
@@ -128,7 +128,7 @@ class TimesheetServiceTest {
         TimesheetDay newDay = draftDay("day-1", thursday, 0);
         when(dayRepository.findForUpdateByUserIdAndWorkDate("se-1", thursday)).thenReturn(Optional.empty());
         when(dayRepository.saveAndFlush(any(TimesheetDay.class))).thenReturn(newDay);
-        when(entryRepository.sumMinutesByTimesheetDayId("day-1")).thenReturn(0, 60);
+        when(entryRepository.sumMinutesByTimesheetDayId("day-1")).thenReturn(0L, 60L);
         when(referenceRepository.existsProjectById("proj-1")).thenReturn(true);
         when(referenceRepository.findTaskById("task-1")).thenReturn(Optional.of(new TaskRef("task-1", "proj-1", "TODO")));
         when(referenceRepository.findProjectNamesByIds(Set.of("proj-1"))).thenReturn(Map.of("proj-1", "LabOne"));
@@ -217,7 +217,7 @@ class TimesheetServiceTest {
 
         when(entryRepository.findById("entry-1")).thenReturn(Optional.of(entry));
         when(dayRepository.findForUpdateById("day-1")).thenReturn(Optional.of(returnedDay));
-        when(entryRepository.sumMinutesByTimesheetDayId("day-1")).thenReturn(120, 180, 0);
+        when(entryRepository.sumMinutesByTimesheetDayId("day-1")).thenReturn(120L, 180L, 0L);
         when(entryRepository.saveAndFlush(any(TimesheetEntry.class))).thenAnswer(inv -> inv.getArgument(0));
 
         TimesheetEntryResponse updated = service.updateEntry("entry-1", validMeetingRequest((short) 180));
@@ -256,7 +256,7 @@ class TimesheetServiceTest {
         TimesheetEntry e = existingEntry("entry-1", "day-1", "se-1", (short) 420);
         when(dayRepository.findForUpdateByUserIdAndWorkDate("se-1", thursday)).thenReturn(Optional.of(draft));
         when(entryRepository.findByTimesheetDayIdOrderByCreatedAtAsc("day-1")).thenReturn(List.of(e));
-        when(entryRepository.sumMinutesByTimesheetDayId("day-1")).thenReturn(420);
+        when(entryRepository.sumMinutesByTimesheetDayId("day-1")).thenReturn(420L);
         when(dayRepository.save(any(TimesheetDay.class))).thenAnswer(inv -> inv.getArgument(0));
 
         TimesheetSubmitRequest submitReq = new TimesheetSubmitRequest();

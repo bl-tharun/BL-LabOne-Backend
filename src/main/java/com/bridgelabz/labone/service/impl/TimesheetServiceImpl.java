@@ -167,8 +167,8 @@ public class TimesheetServiceImpl implements TimesheetService {
 
         requireEditableDay(day);
 
-        int existingTotal = entryRepository.sumMinutesByTimesheetDayId(day.getId());
-        int newTotal = existingTotal + validated.minutes();
+        long existingTotal = entryRepository.sumMinutesByTimesheetDayId(day.getId());
+        long newTotal = existingTotal + validated.minutes();
         if (newTotal > MAX_DAY_MINUTES) {
             throw new BusinessRuleException("Daily total cannot exceed 960 minutes (16 hours)");
         }
@@ -186,7 +186,7 @@ public class TimesheetServiceImpl implements TimesheetService {
         entry.setAutoAdded(Boolean.FALSE);
 
         TimesheetEntry saved = entryRepository.saveAndFlush(entry);
-        day.setTotalMinutes(entryRepository.sumMinutesByTimesheetDayId(day.getId()));
+        day.setTotalMinutes((int) entryRepository.sumMinutesByTimesheetDayId(day.getId()));
         dayRepository.save(day);
 
         if (validated.taskId() != null && validated.workStatus() != null) {
@@ -211,9 +211,9 @@ public class TimesheetServiceImpl implements TimesheetService {
                 .orElseThrow(() -> new ResourceNotFoundException("TimesheetDay", entry.getTimesheetDayId()));
         requireEditableDay(day);
 
-        int currentDayTotal = entryRepository.sumMinutesByTimesheetDayId(day.getId());
+        long currentDayTotal = entryRepository.sumMinutesByTimesheetDayId(day.getId());
         int oldMinutes = entry.getMinutes() != null ? entry.getMinutes() : 0;
-        int newTotal = currentDayTotal - oldMinutes + validated.minutes();
+        long newTotal = currentDayTotal - oldMinutes + validated.minutes();
         if (newTotal > MAX_DAY_MINUTES) {
             throw new BusinessRuleException("Daily total cannot exceed 960 minutes (16 hours)");
         }
@@ -227,7 +227,7 @@ public class TimesheetServiceImpl implements TimesheetService {
         entry.setDescription(validated.description());
 
         TimesheetEntry saved = entryRepository.saveAndFlush(entry);
-        day.setTotalMinutes(entryRepository.sumMinutesByTimesheetDayId(day.getId()));
+        day.setTotalMinutes((int) entryRepository.sumMinutesByTimesheetDayId(day.getId()));
         dayRepository.save(day);
 
         if (validated.taskId() != null && validated.workStatus() != null) {
@@ -255,7 +255,7 @@ public class TimesheetServiceImpl implements TimesheetService {
         entryRepository.delete(entry);
         entryRepository.flush();
 
-        day.setTotalMinutes(entryRepository.sumMinutesByTimesheetDayId(day.getId()));
+        day.setTotalMinutes((int) entryRepository.sumMinutesByTimesheetDayId(day.getId()));
         dayRepository.save(day);
 
         auditService.log(AuditConstants.DELETE, ENTITY_TIMESHEET_ENTRY, entryId, scope.userId(),
@@ -280,7 +280,7 @@ public class TimesheetServiceImpl implements TimesheetService {
         }
 
         List<TimesheetEntry> entries = entryRepository.findByTimesheetDayIdOrderByCreatedAtAsc(day.getId());
-        int totalMinutes = entryRepository.sumMinutesByTimesheetDayId(day.getId());
+        int totalMinutes = (int) entryRepository.sumMinutesByTimesheetDayId(day.getId());
         if (entries.isEmpty() || totalMinutes < MIN_ENTRY_MINUTES) {
             throw new BusinessRuleException("Cannot submit an empty timesheet day; add at least one entry");
         }
