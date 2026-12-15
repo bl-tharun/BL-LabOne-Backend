@@ -302,6 +302,27 @@ class TimesheetServiceTest {
         assertThat(week.days().get(2).overTenHoursFlag()).isTrue();
     }
 
+    @Test
+    void addEntry_withoutProjectOrTask_handlesNullIdsSafelyWithImmutableMaps() {
+        TimesheetDay newDay = draftDay("day-1", thursday, 0);
+        when(dayRepository.findForUpdateByUserIdAndWorkDate("se-1", thursday)).thenReturn(Optional.empty());
+        when(dayRepository.saveAndFlush(any(TimesheetDay.class))).thenReturn(newDay);
+        when(entryRepository.sumMinutesByTimesheetDayId("day-1")).thenReturn(0L, 120L);
+        when(entryRepository.saveAndFlush(any(TimesheetEntry.class))).thenAnswer(inv -> {
+            TimesheetEntry e = inv.getArgument(0);
+            e.setId("entry-meeting");
+            return e;
+        });
+
+        TimesheetEntryResponse res = service.addEntry(thursday, validMeetingRequest((short) 120));
+
+        assertThat(res.id()).isEqualTo("entry-meeting");
+        assertThat(res.projectId()).isNull();
+        assertThat(res.projectName()).isNull();
+        assertThat(res.taskId()).isNull();
+        assertThat(res.taskTitle()).isNull();
+    }
+
     private static TimesheetEntryRequest validMeetingRequest(short minutes) {
         TimesheetEntryRequest req = new TimesheetEntryRequest();
         req.setActivityType("MEETING");

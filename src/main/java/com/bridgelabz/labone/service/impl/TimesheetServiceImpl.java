@@ -109,23 +109,10 @@ public class TimesheetServiceImpl implements TimesheetService {
                 ? List.of()
                 : entryRepository.findByTimesheetDayIdInOrderByWorkDateAscCreatedAtAsc(dayIds);
 
-        Set<String> projectIds = new HashSet<>();
-        Set<String> taskIds = new HashSet<>();
-        for (TimesheetEntry e : allEntries) {
-            if (e.getProjectId() != null) {
-                projectIds.add(e.getProjectId());
-            }
-            if (e.getTaskId() != null) {
-                taskIds.add(e.getTaskId());
-            }
-        }
-        Map<String, String> projectNames = referenceRepository.findProjectNamesByIds(projectIds);
-        Map<String, String> taskTitles = referenceRepository.findTaskTitlesByIds(taskIds);
-
         Map<String, List<TimesheetEntryResponse>> entriesByDayId = new HashMap<>();
-        for (TimesheetEntry e : allEntries) {
-            entriesByDayId.computeIfAbsent(e.getTimesheetDayId(), k -> new ArrayList<>())
-                    .add(toEntryResponse(e, projectNames.get(e.getProjectId()), taskTitles.get(e.getTaskId())));
+        for (TimesheetEntryResponse entryResponse : enrichEntries(allEntries)) {
+            entriesByDayId.computeIfAbsent(entryResponse.timesheetDayId(), k -> new ArrayList<>())
+                    .add(entryResponse);
         }
 
         List<TimesheetDayResponse> days = new ArrayList<>(6);
@@ -415,10 +402,17 @@ public class TimesheetServiceImpl implements TimesheetService {
                 taskIds.add(e.getTaskId());
             }
         }
-        Map<String, String> projectNames = referenceRepository.findProjectNamesByIds(projectIds);
-        Map<String, String> taskTitles = referenceRepository.findTaskTitlesByIds(taskIds);
+        Map<String, String> projectNames = projectIds.isEmpty()
+                ? Map.of()
+                : referenceRepository.findProjectNamesByIds(projectIds);
+        Map<String, String> taskTitles = taskIds.isEmpty()
+                ? Map.of()
+                : referenceRepository.findTaskTitlesByIds(taskIds);
         return entries.stream()
-                .map(e -> toEntryResponse(e, projectNames.get(e.getProjectId()), taskTitles.get(e.getTaskId())))
+                .map(e -> toEntryResponse(
+                        e,
+                        e.getProjectId() != null ? projectNames.get(e.getProjectId()) : null,
+                        e.getTaskId() != null ? taskTitles.get(e.getTaskId()) : null))
                 .toList();
     }
 

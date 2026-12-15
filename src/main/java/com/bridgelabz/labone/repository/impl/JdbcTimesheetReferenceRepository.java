@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -59,7 +60,7 @@ public class JdbcTimesheetReferenceRepository implements TimesheetReferenceRepos
     @Override
     public Map<String, String> findProjectNamesByIds(Collection<String> projectIds) {
         if (projectIds == null || projectIds.isEmpty()) {
-            return Map.of();
+            return Collections.emptyMap();
         }
         Map<String, String> result = new HashMap<>();
         jdbc.query(
@@ -74,7 +75,7 @@ public class JdbcTimesheetReferenceRepository implements TimesheetReferenceRepos
     @Override
     public Map<String, String> findTaskTitlesByIds(Collection<String> taskIds) {
         if (taskIds == null || taskIds.isEmpty()) {
-            return Map.of();
+            return Collections.emptyMap();
         }
         Map<String, String> result = new HashMap<>();
         jdbc.query(
