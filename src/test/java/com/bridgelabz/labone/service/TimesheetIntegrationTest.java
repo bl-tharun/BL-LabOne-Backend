@@ -72,11 +72,14 @@ class TimesheetIntegrationTest extends IntegrationTest {
     private MockMvc mvc;
     private String seId;
     private String otherSeId;
+    private String moduleLeadId;
     private String ceoId;
     private String projectId;
     private String otherProjectId;
+    private String ledProjectId;
     private String ownTaskId;
     private String otherUserTaskId;
+    private String otherProjectTaskId;
     private String blockedTaskId;
     private String inReviewTaskId;
     private String doneTaskId;
@@ -90,11 +93,14 @@ class TimesheetIntegrationTest extends IntegrationTest {
 
         seId = UUID.randomUUID().toString();
         otherSeId = UUID.randomUUID().toString();
+        moduleLeadId = UUID.randomUUID().toString();
         ceoId = UUID.randomUUID().toString();
         projectId = UUID.randomUUID().toString();
         otherProjectId = UUID.randomUUID().toString();
+        ledProjectId = UUID.randomUUID().toString();
         ownTaskId = UUID.randomUUID().toString();
         otherUserTaskId = UUID.randomUUID().toString();
+        otherProjectTaskId = UUID.randomUUID().toString();
         blockedTaskId = UUID.randomUUID().toString();
         inReviewTaskId = UUID.randomUUID().toString();
         doneTaskId = UUID.randomUUID().toString();
@@ -112,6 +118,10 @@ class TimesheetIntegrationTest extends IntegrationTest {
                 """, otherSeId, "other.se." + otherSeId + "@example.test");
         jdbc.update("""
                 INSERT INTO app_user (id, email, full_name, designation_code, capacity_hours, status)
+                VALUES (?, ?, 'Module Lead', 'MODULE_LEAD', 40, 'ACTIVE')
+                """, moduleLeadId, "ml.ts." + moduleLeadId + "@example.test");
+        jdbc.update("""
+                INSERT INTO app_user (id, email, full_name, designation_code, capacity_hours, status)
                 VALUES (?, ?, 'CEO User', 'CEO', 40, 'ACTIVE')
                 """, ceoId, "ceo.ts." + ceoId + "@example.test");
 
@@ -123,6 +133,10 @@ class TimesheetIntegrationTest extends IntegrationTest {
                 INSERT INTO project (id, name, type, lead_id, status, start_date, end_date, created_by)
                 VALUES (?, ?, 'INTERNAL', ?, 'ACTIVE', ?, ?, ?)
                 """, otherProjectId, "OtherProj-" + otherProjectId, ceoId, workDate.minusDays(5), workDate.plusDays(30), ceoId);
+        jdbc.update("""
+                INSERT INTO project (id, name, type, lead_id, status, start_date, end_date, created_by)
+                VALUES (?, ?, 'INTERNAL', ?, 'ACTIVE', ?, ?, ?)
+                """, ledProjectId, "LedProj-" + ledProjectId, moduleLeadId, workDate.minusDays(5), workDate.plusDays(30), ceoId);
 
         jdbc.update("INSERT INTO project_member (project_id, user_id, role, planned_hours_week) VALUES (?, ?, 'Developer', 20)",
                 projectId, seId);
@@ -133,6 +147,7 @@ class TimesheetIntegrationTest extends IntegrationTest {
 
         insertTask(ownTaskId, projectId, "Own Task", seId, "TODO", null, null);
         insertTask(otherUserTaskId, projectId, "Peer Task", otherSeId, "TODO", null, null);
+        insertTask(otherProjectTaskId, otherProjectId, "Secret Project Task", otherSeId, "TODO", null, null);
         insertTask(blockedTaskId, projectId, "Blocked Task", seId, "BLOCKED", "Waiting for spec", null);
         insertTask(inReviewTaskId, projectId, "Review Task", seId, "IN_REVIEW", null, null);
         insertTask(doneTaskId, projectId, "Done Task", seId, "DONE", null, workDate.minusDays(1));
@@ -141,16 +156,17 @@ class TimesheetIntegrationTest extends IntegrationTest {
     @AfterEach
     void tearDown() {
         SecurityContextHolder.clearContext();
-        jdbc.update("DELETE FROM audit_log WHERE subject_user_id IN (?, ?, ?) OR entity_id IN (?, ?, ?, ?, ?)",
-                seId, otherSeId, ceoId, ownTaskId, otherUserTaskId, blockedTaskId, inReviewTaskId, doneTaskId);
-        jdbc.update("DELETE FROM timesheet_entry WHERE user_id IN (?, ?, ?)", seId, otherSeId, ceoId);
-        jdbc.update("DELETE FROM timesheet_day WHERE user_id IN (?, ?, ?)", seId, otherSeId, ceoId);
-        jdbc.update("DELETE FROM task_status_history WHERE task_id IN (?, ?, ?, ?, ?)",
-                ownTaskId, otherUserTaskId, blockedTaskId, inReviewTaskId, doneTaskId);
-        jdbc.update("DELETE FROM task WHERE project_id IN (?, ?)", projectId, otherProjectId);
-        jdbc.update("DELETE FROM project_member WHERE project_id IN (?, ?)", projectId, otherProjectId);
-        jdbc.update("DELETE FROM project WHERE id IN (?, ?)", projectId, otherProjectId);
-        jdbc.update("DELETE FROM app_user WHERE id IN (?, ?, ?)", seId, otherSeId, ceoId);
+        jdbc.update("DELETE FROM audit_log WHERE subject_user_id IN (?, ?, ?, ?) OR entity_id IN (?, ?, ?, ?, ?, ?)",
+                seId, otherSeId, moduleLeadId, ceoId,
+                ownTaskId, otherUserTaskId, otherProjectTaskId, blockedTaskId, inReviewTaskId, doneTaskId);
+        jdbc.update("DELETE FROM timesheet_entry WHERE user_id IN (?, ?, ?, ?)", seId, otherSeId, moduleLeadId, ceoId);
+        jdbc.update("DELETE FROM timesheet_day WHERE user_id IN (?, ?, ?, ?)", seId, otherSeId, moduleLeadId, ceoId);
+        jdbc.update("DELETE FROM task_status_history WHERE task_id IN (?, ?, ?, ?, ?, ?)",
+                ownTaskId, otherUserTaskId, otherProjectTaskId, blockedTaskId, inReviewTaskId, doneTaskId);
+        jdbc.update("DELETE FROM task WHERE project_id IN (?, ?, ?)", projectId, otherProjectId, ledProjectId);
+        jdbc.update("DELETE FROM project_member WHERE project_id IN (?, ?, ?)", projectId, otherProjectId, ledProjectId);
+        jdbc.update("DELETE FROM project WHERE id IN (?, ?, ?)", projectId, otherProjectId, ledProjectId);
+        jdbc.update("DELETE FROM app_user WHERE id IN (?, ?, ?, ?)", seId, otherSeId, moduleLeadId, ceoId);
     }
 
     @Test
@@ -258,6 +274,16 @@ class TimesheetIntegrationTest extends IntegrationTest {
                         .content("""
                                 {"activityType":"PROJECT_WORK","projectId":"%s","minutes":60,"description":"Unauthorized project"}
                                 """.formatted(otherProjectId)))
+                .andExpect(status().isNotFound());
+
+        // Task belonging to a project caller is NOT in -> 404 (must not leak task existence via 422)
+        mvc.perform(post("/api/v1/timesheets/me/" + workDate + "/entries")
+                        .header("Authorization", "Bearer " + seToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"activityType":"PROJECT_WORK","projectId":"%s","taskId":"%s",
+                                 "minutes":60,"description":"Probing another project's task"}
+                                """.formatted(projectId, otherProjectTaskId)))
                 .andExpect(status().isNotFound());
 
         // Member logging on someone else's task WITH workStatus -> 422
@@ -419,6 +445,113 @@ class TimesheetIntegrationTest extends IntegrationTest {
         mvc.perform(get("/api/v1/timesheets/me")
                         .header("Authorization", "Bearer " + bearerFor(ceoId)))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void moduleLeadCanLogTimeOnLedProjectWithoutMembership() throws Exception {
+        String mlToken = bearerFor(moduleLeadId);
+
+        mvc.perform(post("/api/v1/timesheets/me/" + workDate + "/entries")
+                        .header("Authorization", "Bearer " + mlToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"activityType":"PROJECT_WORK","projectId":"%s",
+                                 "minutes":90,"description":"Reviewed sprint architecture"}
+                                """.formatted(ledProjectId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.projectName").value("LedProj-" + ledProjectId));
+    }
+
+    @Test
+    void returnedDayDescriptionEditSucceedsAfterTaskReassignmentAndLeavingProject() throws Exception {
+        String seToken = bearerFor(seId);
+
+        String createResp = mvc.perform(post("/api/v1/timesheets/me/" + workDate + "/entries")
+                        .header("Authorization", "Bearer " + seToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"activityType":"PROJECT_WORK","projectId":"%s","taskId":"%s",
+                                 "minutes":120,"workStatus":"COMPLETED","description":"Initial summary"}
+                                """.formatted(projectId, ownTaskId)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String entryId = objectMapper.readTree(createResp).get("id").asString();
+
+        // Manager returns the day, reassigns the task to otherSeId, and removes seId from the project.
+        jdbc.update("""
+                UPDATE timesheet_day
+                   SET status = 'RETURNED', reviewer_id = ?, reviewed_at = CURRENT_TIMESTAMP, review_note = 'Expand summary'
+                 WHERE user_id = ? AND work_date = ?
+                """, ceoId, seId, java.sql.Date.valueOf(workDate));
+        jdbc.update("UPDATE task SET assignee_id = ?, status = 'IN_PROGRESS' WHERE id = ?", otherSeId, ownTaskId);
+        jdbc.update("DELETE FROM project_member WHERE project_id = ? AND user_id = ?", projectId, seId);
+
+        // Changing description only keeps unchanged project/task/workStatus -> 200 OK
+        mvc.perform(put("/api/v1/timesheet-entries/" + entryId)
+                        .header("Authorization", "Bearer " + seToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"activityType":"PROJECT_WORK","projectId":"%s","taskId":"%s",
+                                 "minutes":120,"workStatus":"COMPLETED","description":"Detailed returned summary"}
+                                """.formatted(projectId, ownTaskId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.description").value("Detailed returned summary"));
+
+        assertThat(jdbc.queryForObject("SELECT status FROM task WHERE id = ?", String.class, ownTaskId))
+                .isEqualTo("IN_PROGRESS");
+
+        // Attempting to change workStatus while no longer assignee -> 422
+        mvc.perform(put("/api/v1/timesheet-entries/" + entryId)
+                        .header("Authorization", "Bearer " + seToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"activityType":"PROJECT_WORK","projectId":"%s","taskId":"%s",
+                                 "minutes":120,"workStatus":"BLOCKED","description":"Attempted status change"}
+                                """.formatted(projectId, ownTaskId)))
+                .andExpect(status().isUnprocessableContent());
+    }
+
+    @Test
+    void concurrentDeletesOfSameEntry_oneGets204AndOtherGets404() throws Exception {
+        String seToken = bearerFor(seId);
+
+        String createResp = mvc.perform(post("/api/v1/timesheets/me/" + workDate + "/entries")
+                        .header("Authorization", "Bearer " + seToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"activityType\":\"MEETING\",\"minutes\":60,\"description\":\"Double click test\"}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String entryId = objectMapper.readTree(createResp).get("id").asString();
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch ready = new CountDownLatch(2);
+            CountDownLatch go = new CountDownLatch(1);
+            Callable<Integer> deleteTask = () -> {
+                ready.countDown();
+                go.await();
+                return mvc.perform(delete("/api/v1/timesheet-entries/" + entryId)
+                                .header("Authorization", "Bearer " + seToken))
+                        .andReturn().getResponse().getStatus();
+            };
+
+            Future<Integer> first = pool.submit(deleteTask);
+            Future<Integer> second = pool.submit(deleteTask);
+            ready.await();
+            go.countDown();
+
+            assertThat(List.of(first.get(), second.get())).containsExactlyInAnyOrder(204, 404);
+
+            Integer remaining = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM timesheet_entry WHERE id = ?", Integer.class, entryId);
+            Integer dayTotal = jdbc.queryForObject(
+                    "SELECT total_minutes FROM timesheet_day WHERE user_id = ? AND work_date = ?",
+                    Integer.class, seId, java.sql.Date.valueOf(workDate));
+            assertThat(remaining).isEqualTo(0);
+            assertThat(dayTotal).isEqualTo(0);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private String bearerFor(String userId) {

@@ -17,13 +17,14 @@ import com.bridgelabz.labone.repository.TimesheetReferenceRepository;
 import com.bridgelabz.labone.repository.TimesheetReferenceRepository.TaskRef;
 import com.bridgelabz.labone.repository.TimesheetReferenceRepository.TaskStatusChange;
 import com.bridgelabz.labone.service.impl.TimesheetServiceImpl;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -44,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -69,6 +71,13 @@ class TimesheetServiceTest {
     @Mock
     AuditService auditService;
 
+    @Mock
+    PlatformTransactionManager txManager;
+
+    @Mock
+    EntityManager entityManager;
+
+    private Clock fixedClock;
     private TimesheetServiceImpl service;
     private ScopeContext seScope;
     private LocalDate thursday;
@@ -76,9 +85,12 @@ class TimesheetServiceTest {
     @BeforeEach
     void setUp() {
         // 2026-12-10T10:00:00Z = 2026-12-10 15:30 IST (Thursday)
-        Clock fixedClock = Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC);
+        fixedClock = Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC);
+        lenient().when(txManager.getTransaction(any(TransactionDefinition.class)))
+                .thenReturn(new SimpleTransactionStatus());
         service = new TimesheetServiceImpl(
-                dayRepository, entryRepository, referenceRepository, scopeService, auditService, fixedClock);
+                dayRepository, entryRepository, referenceRepository,
+                scopeService, auditService, fixedClock, txManager, entityManager);
         thursday = LocalDate.of(2026, 12, 10);
 
         seScope = new ScopeContext(
@@ -136,10 +148,16 @@ class TimesheetServiceTest {
 
     @Test
     void addEntry_createsDraftDayWithLockAndSyncsAndAuditsTask() {
-        TimesheetDay createdDay = draftDay("day-1", thursday, 0);
+        AtomicReference<String> insertedId = new AtomicReference<>();
+        doAnswer(inv -> {
+            insertedId.set(inv.getArgument(0));
+            return null;
+        }).when(referenceRepository).insertDraftDayIfAbsent(any(), eq("se-1"), eq(thursday));
+
         when(dayRepository.findForUpdateByUserIdAndWorkDate("se-1", thursday))
-                .thenReturn(Optional.empty(), Optional.of(createdDay));
-        when(entryRepository.sumMinutesByTimesheetDayId("day-1")).thenReturn(0L, 60L);
+                .thenReturn(Optional.empty())
+                .thenAnswer(inv -> Optional.of(draftDay(insertedId.get(), thursday, 0)));
+        when(entryRepository.sumMinutesByTimesheetDayId(any())).thenReturn(0L, 60L);
         when(referenceRepository.isProjectAccessibleToUser("proj-1", "se-1")).thenReturn(true);
         when(referenceRepository.findTaskById("task-1"))
                 .thenReturn(Optional.of(new TaskRef("task-1", "proj-1", "se-1", "TODO")));
@@ -165,10 +183,13 @@ class TimesheetServiceTest {
         TimesheetEntryResponse res = service.addEntry(thursday, req);
 
         assertThat(res.id()).isEqualTo("entry-1");
+        assertThat(res.timesheetDayId()).isEqualTo(insertedId.get());
         assertThat(res.projectName()).isEqualTo("LabOne");
         assertThat(res.taskTitle()).isEqualTo("Build API");
-        verify(referenceRepository).insertDraftDayIfAbsent(any(), eq("se-1"), eq(thursday));
-        verify(dayRepository, times(2)).findForUpdateByUserIdAndWorkDate("se-1", thursday);
+        verify(referenceRepository).insertDraftDayIfAbsent(eq(insertedId.get()), eq("se-1"), eq(thursday));
+        verify(dayRepository, times(3)).findForUpdateByUserIdAndWorkDate("se-1", thursday);
+        verify(auditService).log(eq("CREATE"), eq("timesheet_day"), eq(insertedId.get()), eq("se-1"),
+                any(), eq(null), any());
         verify(auditService).log(eq("UPDATE"), eq("task"), eq("task-1"), eq("se-1"), any(), any(), any());
         verify(auditService).log(eq("CREATE"), eq("timesheet_entry"), eq("entry-1"), eq("se-1"), any(), eq(null), any());
     }
@@ -244,11 +265,22 @@ class TimesheetServiceTest {
                 .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("taskId");
 
+        TimesheetEntryRequest inaccessibleProjectTask = validMeetingRequest((short) 60);
+        inaccessibleProjectTask.setActivityType("PROJECT_WORK");
+        inaccessibleProjectTask.setProjectId("proj-1");
+        inaccessibleProjectTask.setTaskId("task-hidden");
+        when(referenceRepository.isProjectAccessibleToUser("proj-1", "se-1")).thenReturn(true);
+        when(referenceRepository.isProjectAccessibleToUser("proj-hidden", "se-1")).thenReturn(false);
+        when(referenceRepository.findTaskById("task-hidden"))
+                .thenReturn(Optional.of(new TaskRef("task-hidden", "proj-hidden", "se-2", "TODO")));
+        assertThatThrownBy(() -> service.addEntry(thursday, inaccessibleProjectTask))
+                .isInstanceOf(ResourceNotFoundException.class);
+
         TimesheetEntryRequest wrongProjectTask = validMeetingRequest((short) 60);
         wrongProjectTask.setActivityType("PROJECT_WORK");
         wrongProjectTask.setProjectId("proj-1");
         wrongProjectTask.setTaskId("task-1");
-        when(referenceRepository.isProjectAccessibleToUser("proj-1", "se-1")).thenReturn(true);
+        when(referenceRepository.isProjectAccessibleToUser("proj-2", "se-1")).thenReturn(true);
         when(referenceRepository.findTaskById("task-1"))
                 .thenReturn(Optional.of(new TaskRef("task-1", "proj-2", "se-1", "TODO")));
         assertThatThrownBy(() -> service.addEntry(thursday, wrongProjectTask))
@@ -288,9 +320,6 @@ class TimesheetServiceTest {
 
         when(entryRepository.findById("entry-1")).thenReturn(Optional.of(existing));
         when(dayRepository.findForUpdateById("day-1")).thenReturn(Optional.of(draft));
-        when(referenceRepository.isProjectAccessibleToUser("proj-1", "se-1")).thenReturn(true);
-        when(referenceRepository.findTaskById("task-1"))
-                .thenReturn(Optional.of(new TaskRef("task-1", "proj-1", "se-1", "IN_PROGRESS")));
         when(entryRepository.sumMinutesByTimesheetDayId("day-1")).thenReturn(120L, 120L);
         when(referenceRepository.findProjectNamesByIds(Set.of("proj-1"))).thenReturn(Map.of("proj-1", "LabOne"));
         when(referenceRepository.findTaskTitlesByIds(Set.of("task-1"))).thenReturn(Map.of("task-1", "Build API"));
@@ -307,7 +336,64 @@ class TimesheetServiceTest {
         TimesheetEntryResponse res = service.updateEntry("entry-1", typoFix);
 
         assertThat(res.description()).isEqualTo("Fixed typo in description");
+        verify(referenceRepository, never()).isProjectAccessibleToUser(any(), any());
+        verify(referenceRepository, never()).findTaskById(any());
         verify(referenceRepository, never()).syncTaskStatusFromEntry(any(), any(), any(), any());
+    }
+
+    @Test
+    void updateEntry_returnedDay_changingWorkStatusAfterReassignment_throws422() {
+        TimesheetDay returned = draftDay("day-1", thursday, 120);
+        returned.setStatus("RETURNED");
+        TimesheetEntry existing = existingEntry("entry-1", "day-1", "se-1", (short) 120);
+        existing.setActivityType("PROJECT_WORK");
+        existing.setProjectId("proj-1");
+        existing.setTaskId("task-1");
+        existing.setWorkStatus("IN_PROGRESS");
+
+        when(entryRepository.findById("entry-1")).thenReturn(Optional.of(existing));
+        when(dayRepository.findForUpdateById("day-1")).thenReturn(Optional.of(returned));
+        when(referenceRepository.findTaskById("task-1"))
+                .thenReturn(Optional.of(new TaskRef("task-1", "proj-1", "se-2", "IN_PROGRESS")));
+
+        TimesheetEntryRequest statusChange = new TimesheetEntryRequest();
+        statusChange.setActivityType("PROJECT_WORK");
+        statusChange.setProjectId("proj-1");
+        statusChange.setTaskId("task-1");
+        statusChange.setMinutes((short) 120);
+        statusChange.setWorkStatus("COMPLETED");
+        statusChange.setDescription("Attempted status change after reassignment");
+
+        assertThatThrownBy(() -> service.updateEntry("entry-1", statusChange))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("assignee");
+        verify(referenceRepository, never()).isProjectAccessibleToUser(any(), any());
+    }
+
+    @Test
+    void deleteAndUpdate_whenRefreshThrowsEntityNotFoundException_return404() {
+        TimesheetDay draft = draftDay("day-1", thursday, 60);
+        TimesheetEntry entry = existingEntry("entry-gone", "day-1", "se-1", (short) 60);
+        when(entryRepository.findById("entry-gone")).thenReturn(Optional.of(entry));
+        when(dayRepository.findForUpdateById("day-1")).thenReturn(Optional.of(draft));
+        doThrow(new EntityNotFoundException("Row already deleted")).when(entityManager).refresh(entry);
+
+        assertThatThrownBy(() -> service.deleteEntry("entry-gone"))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.updateEntry("entry-gone", validMeetingRequest((short) 60)))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void constructor_requiresTransactionManagerAndEntityManager() {
+        assertThatThrownBy(() -> new TimesheetServiceImpl(
+                dayRepository, entryRepository, referenceRepository,
+                scopeService, auditService, fixedClock, null, entityManager))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> new TimesheetServiceImpl(
+                dayRepository, entryRepository, referenceRepository,
+                scopeService, auditService, fixedClock, txManager, null))
+                .isInstanceOf(NullPointerException.class);
     }
 
     @Test
@@ -443,21 +529,17 @@ class TimesheetServiceTest {
 
     @Test
     void addEntry_withTransactionManager_usesReadCommittedAndAuditsWinningDayCreator() {
-        PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
-        when(txManager.getTransaction(any(TransactionDefinition.class)))
+        PlatformTransactionManager verifyingTxManager = mock(PlatformTransactionManager.class);
+        when(verifyingTxManager.getTransaction(any(TransactionDefinition.class)))
                 .thenAnswer(inv -> {
                     TransactionDefinition def = inv.getArgument(0);
                     assertThat(def.getIsolationLevel()).isEqualTo(TransactionDefinition.ISOLATION_READ_COMMITTED);
                     return new SimpleTransactionStatus();
                 });
 
-        @SuppressWarnings("unchecked")
-        ObjectProvider<PlatformTransactionManager> txProvider = mock(ObjectProvider.class);
-        when(txProvider.getIfAvailable()).thenReturn(txManager);
-
-        Clock fixedClock = Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC);
         TimesheetServiceImpl txService = new TimesheetServiceImpl(
-                dayRepository, entryRepository, referenceRepository, scopeService, auditService, fixedClock, txProvider);
+                dayRepository, entryRepository, referenceRepository,
+                scopeService, auditService, fixedClock, verifyingTxManager, entityManager);
 
         AtomicReference<String> insertedId = new AtomicReference<>();
         doAnswer(inv -> {
@@ -479,8 +561,8 @@ class TimesheetServiceTest {
 
         assertThat(res.id()).isEqualTo("entry-tx-1");
         assertThat(res.timesheetDayId()).isEqualTo(insertedId.get());
-        verify(txManager, times(3)).getTransaction(any(TransactionDefinition.class));
-        verify(txManager, times(3)).commit(any());
+        verify(verifyingTxManager, times(3)).getTransaction(any(TransactionDefinition.class));
+        verify(verifyingTxManager, times(3)).commit(any());
         verify(auditService).log(eq("CREATE"), eq("timesheet_day"), eq(insertedId.get()), eq("se-1"),
                 any(), eq(null), any());
         verify(auditService).log(eq("CREATE"), eq("timesheet_entry"), eq("entry-tx-1"), eq("se-1"),

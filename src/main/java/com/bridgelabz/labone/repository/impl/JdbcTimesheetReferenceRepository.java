@@ -1,5 +1,6 @@
 package com.bridgelabz.labone.repository.impl;
 
+import com.bridgelabz.labone.exception.BusinessRuleException;
 import com.bridgelabz.labone.repository.TimesheetReferenceRepository;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -124,11 +125,12 @@ public class JdbcTimesheetReferenceRepository implements TimesheetReferenceRepos
             return Optional.empty();
         }
         List<TaskDetails> rows = jdbc.query(
-                "SELECT id, title, status, blocked_reason, version FROM task WHERE id = :id FOR UPDATE",
+                "SELECT id, title, assignee_id, status, blocked_reason, version FROM task WHERE id = :id FOR UPDATE",
                 new MapSqlParameterSource("id", taskId),
                 (rs, rowNum) -> new TaskDetails(
                         rs.getString("id"),
                         rs.getString("title"),
+                        rs.getString("assignee_id"),
                         rs.getString("status"),
                         rs.getString("blocked_reason"),
                         rs.getInt("version")));
@@ -136,6 +138,9 @@ public class JdbcTimesheetReferenceRepository implements TimesheetReferenceRepos
             return Optional.empty();
         }
         TaskDetails current = rows.get(0);
+        if (changedByUserId == null || !changedByUserId.equals(current.assigneeId())) {
+            throw new BusinessRuleException("Only the task's assignee can update its status");
+        }
         String nextStatus = resolveNextTaskStatus(current.status(), workStatus);
         if (nextStatus == null || nextStatus.equals(current.status())) {
             return Optional.empty();
@@ -231,6 +236,7 @@ public class JdbcTimesheetReferenceRepository implements TimesheetReferenceRepos
     private record TaskDetails(
             String id,
             String title,
+            String assigneeId,
             String status,
             String blockedReason,
             int version
