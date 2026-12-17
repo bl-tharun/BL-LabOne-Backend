@@ -58,11 +58,6 @@ public class TimesheetServiceImpl implements TimesheetService {
     private static final String STATUS_SUBMITTED = "SUBMITTED";
     private static final String STATUS_APPROVED = "APPROVED";
 
-    private static final String ENTITY_TIMESHEET_DAY = "timesheet_day";
-    private static final String ENTITY_TIMESHEET_ENTRY = "timesheet_entry";
-    private static final String ENTITY_TASK = "task";
-    private static final String ACTION_SUBMIT = "SUBMIT";
-
     private static final int MIN_ENTRY_MINUTES = 30;
     private static final int MAX_DAY_MINUTES = 960;
     private static final int MINUTE_STEP = 30;
@@ -177,7 +172,7 @@ public class TimesheetServiceImpl implements TimesheetService {
                     .filter(day -> candidateDayId.equals(day.getId()))
                     .ifPresent(day -> auditService.log(
                             AuditConstants.CREATE,
-                            ENTITY_TIMESHEET_DAY,
+                            AuditConstants.ENTITY_TIMESHEET_DAY,
                             day.getId(),
                             scope.userId(),
                             "Timesheet day created for " + date,
@@ -227,7 +222,7 @@ public class TimesheetServiceImpl implements TimesheetService {
         }
 
         TimesheetEntryResponse response = enrichSingleEntry(saved);
-        auditService.log(AuditConstants.CREATE, ENTITY_TIMESHEET_ENTRY, saved.getId(), userId,
+        auditService.log(AuditConstants.CREATE, AuditConstants.ENTITY_TIMESHEET_ENTRY, saved.getId(), userId,
                 "Timesheet entry added for " + date + " (" + saved.getMinutes() + " min)", null, response);
         return response;
     }
@@ -279,7 +274,7 @@ public class TimesheetServiceImpl implements TimesheetService {
         }
 
         TimesheetEntryResponse after = enrichSingleEntry(saved);
-        auditService.log(AuditConstants.UPDATE, ENTITY_TIMESHEET_ENTRY, saved.getId(), scope.userId(),
+        auditService.log(AuditConstants.UPDATE, AuditConstants.ENTITY_TIMESHEET_ENTRY, saved.getId(), scope.userId(),
                 "Timesheet entry updated for " + day.getWorkDate(), before, after);
         return after;
     }
@@ -303,7 +298,7 @@ public class TimesheetServiceImpl implements TimesheetService {
         day.setTotalMinutes((int) entryRepository.sumMinutesByTimesheetDayId(day.getId()));
         dayRepository.save(day);
 
-        auditService.log(AuditConstants.DELETE, ENTITY_TIMESHEET_ENTRY, entryId, scope.userId(),
+        auditService.log(AuditConstants.DELETE, AuditConstants.ENTITY_TIMESHEET_ENTRY, entryId, scope.userId(),
                 "Timesheet entry deleted for " + day.getWorkDate(), before, null);
     }
 
@@ -348,7 +343,7 @@ public class TimesheetServiceImpl implements TimesheetService {
         TimesheetDay saved = dayRepository.save(day);
         TimesheetDayResponse after = toDayResponse(saved, entryResponses);
 
-        auditService.log(ACTION_SUBMIT, ENTITY_TIMESHEET_DAY, saved.getId(), scope.userId(),
+        auditService.log(AuditConstants.SUBMIT, AuditConstants.ENTITY_TIMESHEET_DAY, saved.getId(), scope.userId(),
                 "Timesheet day submitted for " + date + " (" + totalMinutes + " min)", before, after);
         return after;
     }
@@ -359,7 +354,7 @@ public class TimesheetServiceImpl implements TimesheetService {
         referenceRepository.syncTaskStatusFromEntry(taskId, workStatus, description, userId)
                 .ifPresent(change -> auditService.log(
                         AuditConstants.UPDATE,
-                        ENTITY_TASK,
+                        AuditConstants.ENTITY_TASK,
                         change.taskId(),
                         userId,
                         "Task status updated from " + change.oldStatus() + " to " + change.newStatus()
