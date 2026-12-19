@@ -1,13 +1,13 @@
-# BLO-07. Runs on every PR into dev, staging or main, and on every push to them.
+# BLO-07. Runs on every PR into dev, qa, staging or main, and on every push to them.
 # Render deploys staging and main itself once all checks on the commit pass (auto-deploy "After CI Checks Pass", D-35).
 # Actions are pinned to commit SHAs; the comment gives the release.
 name: CI
 
 on:
   pull_request:
-    branches: [dev, staging, main]
+    branches: [dev, qa, staging, main]
   push:
-    branches: [dev, staging, main]
+    branches: [dev, qa, staging, main]
 
 permissions:
   contents: read
