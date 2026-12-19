@@ -154,6 +154,7 @@ public class AuthService {
         appUserService.getActiveUserProfile(current.getUserId());
 
         current.revoke(now);
+        log.debug("Rotated refresh token for user id={}", current.getUserId());
         return issueTokens(current.getUserId());
     }
 
@@ -163,7 +164,12 @@ public class AuthService {
      */
     @Transactional
     public void logout(String refreshTokenValue) {
-        findRefreshToken(refreshTokenValue).ifPresent(token -> token.revoke(Instant.now(clock)));
+        findRefreshToken(refreshTokenValue).ifPresent(token -> {
+            if (!token.isRevoked()) {
+                token.revoke(Instant.now(clock));
+                log.debug("Revoked refresh token on logout for user id={}", token.getUserId());
+            }
+        });
     }
 
     private Optional<RefreshToken> findRefreshToken(String refreshTokenValue) {
@@ -204,10 +210,14 @@ public class AuthService {
     }
 
     private static JwtDecoder buildGoogleDecoder(AuthProperties authProperties) {
+        String clientId = authProperties.google().clientId();
+        if (clientId == null || clientId.isBlank()) {
+            log.warn("GOOGLE_CLIENT_ID is blank; all Google ID token sign-ins will be rejected");
+        }
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(authProperties.google().jwkSetUri())
                 .jwsAlgorithm(SignatureAlgorithm.RS256)
                 .build();
-        decoder.setJwtValidator(googleTokenValidator(authProperties.google().clientId()));
+        decoder.setJwtValidator(googleTokenValidator(clientId));
         return decoder;
     }
 
