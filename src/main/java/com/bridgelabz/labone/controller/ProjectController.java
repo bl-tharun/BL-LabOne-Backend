@@ -4,6 +4,7 @@ import com.bridgelabz.labone.constant.AppConstants;
 import com.bridgelabz.labone.dto.request.ProjectMemberRequest;
 import com.bridgelabz.labone.dto.request.ProjectMemberUpdateRequest;
 import com.bridgelabz.labone.dto.request.ProjectRequest;
+import com.bridgelabz.labone.dto.request.ProjectUpdateRequest;
 import com.bridgelabz.labone.dto.response.ProjectDetailResponse;
 import com.bridgelabz.labone.dto.response.ProjectMemberResponse;
 import com.bridgelabz.labone.dto.response.ProjectResponse;
@@ -63,9 +64,10 @@ public class ProjectController {
         return projectService.getProjectById(id);
     }
 
-    @Operation(summary = "Update a project")
+    @Operation(summary = "Update a project; 409 if it changed since the version sent")
     @PutMapping("/{id}")
-    public ProjectResponse updateProject(@PathVariable String id, @Valid @RequestBody ProjectRequest request) {
+    public ProjectResponse updateProject(
+            @PathVariable String id, @Valid @RequestBody ProjectUpdateRequest request) {
         return projectService.updateProject(id, request);
     }
 

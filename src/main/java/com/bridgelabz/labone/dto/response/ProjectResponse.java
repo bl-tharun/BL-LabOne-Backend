@@ -6,6 +6,7 @@ import java.util.List;
 
 /**
  * @param plannedHoursWeek sum of the members' planned hours a week
+ * @param version          send it back when updating the project; 409 if the project has changed since
  */
 public record ProjectResponse(
         String id,
@@ -23,6 +24,7 @@ public record ProjectResponse(
         List<ProjectMemberResponse> members,
         String createdBy,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        int version
 ) {
 }

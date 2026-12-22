@@ -53,7 +53,7 @@ class ProjectControllerTest {
             "user-1", "Mina Member", "SE", null, "Developer", 20, false, null);
     private final ProjectResponse project = new ProjectResponse(
             "project-1", "SupportIQ", "INTERNAL", null, null, "lead-1", "Lena Lead", "PLANNING",
-            LocalDate.of(2026, 12, 1), LocalDate.of(2027, 3, 31), null, 20, List.of(member), "ceo-1", null, null);
+            LocalDate.of(2026, 12, 1), LocalDate.of(2027, 3, 31), null, 20, List.of(member), "ceo-1", null, null, 0);
 
     @Test
     void list_passesFiltersAndReturnsAPage() throws Exception {
@@ -113,8 +113,17 @@ class ProjectControllerTest {
     void update_valid_returns200() throws Exception {
         when(service.updateProject(eq("project-1"), any())).thenReturn(project);
 
-        mvc.perform(put("/api/v1/projects/project-1").contentType(MediaType.APPLICATION_JSON).content(VALID_PROJECT))
+        mvc.perform(put("/api/v1/projects/project-1").contentType(MediaType.APPLICATION_JSON)
+                        .content(VALID_PROJECT.replace("{", "{\"version\":0,")))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void update_withoutVersion_returns400() throws Exception {
+        mvc.perform(put("/api/v1/projects/project-1").contentType(MediaType.APPLICATION_JSON).content(VALID_PROJECT))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[*].field", containsInAnyOrder("version")));
+        verifyNoInteractions(service);
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.bridgelabz.labone.constant.AuditConstants;
 import com.bridgelabz.labone.dto.request.ProjectMemberRequest;
 import com.bridgelabz.labone.dto.request.ProjectMemberUpdateRequest;
 import com.bridgelabz.labone.dto.request.ProjectRequest;
+import com.bridgelabz.labone.dto.request.ProjectUpdateRequest;
 import com.bridgelabz.labone.dto.response.ProjectDetailResponse;
 import com.bridgelabz.labone.dto.response.ProjectMemberResponse;
 import com.bridgelabz.labone.dto.response.ProjectResponse;
@@ -61,6 +62,8 @@ public class ProjectServiceImpl implements ProjectService {
             Set.of(AppConstants.ROLE_CEO, AppConstants.ROLE_COO, AppConstants.ROLE_CTO);
 
     private static final String LEAD_ROLE = "Project lead";
+    // Same as the column default; given to a former lead.
+    private static final String DEFAULT_ROLE = "Developer";
     private static final short DEFAULT_PLANNED_HOURS_WEEK = 8;
 
     private final ProjectRepository projectRepository;
@@ -161,17 +164,21 @@ public class ProjectServiceImpl implements ProjectService {
         return new ProjectDetailResponse(
                 p.id(), p.name(), p.type(), p.coeLabId(), p.coeLabName(), p.leadId(), p.leadName(), p.status(),
                 p.startDate(), p.endDate(), p.description(), p.plannedHoursWeek(), p.createdBy(), p.createdAt(),
-                p.updatedAt(), projectStatsRepository.findKpis(id, today), weekStart, team);
+                p.updatedAt(), projectStatsRepository.findKpis(id, today), weekStart, team, p.version());
     }
 
     @Override
-    public ProjectResponse updateProject(String id, ProjectRequest request) {
+    public ProjectResponse updateProject(String id, ProjectUpdateRequest request) {
         ScopeContext scope = scopeService.currentScope();
         Project project = findManageableOrThrow(scope, id);
+        if (request.getVersion() != project.getVersion()) {
+            throw new ConflictException("The project was changed by someone else; reload and try again");
+        }
         String name = request.getName().strip();
         String coeLabId = normalizeOptional(request.getCoeLabId());
         String leadId = request.getLeadId().strip();
-        boolean leadChanged = !leadId.equals(project.getLeadId());
+        String oldLeadId = project.getLeadId();
+        boolean leadChanged = !leadId.equals(oldLeadId);
 
         validateDates(request);
         if (!Objects.equals(coeLabId, project.getCoeLabId())) {
@@ -190,15 +197,19 @@ public class ProjectServiceImpl implements ProjectService {
 
         ProjectResponse before = convertToResponse(project);
         mapRequestToEntity(request, project, name, coeLabId, leadId);
-        // Flushed so the response already has the new updatedAt.
+        // Flushed so the response already has the new updatedAt and version.
         project = projectRepository.saveAndFlush(project);
-        if (leadChanged && !projectMemberRepository.existsById(new ProjectMemberId(id, leadId))) {
-            addLeadAsMember(project, request, scope);
+        if (leadChanged) {
+            moveLeadRole(project, oldLeadId, request, scope);
         }
 
         ProjectResponse after = convertToResponse(project);
         auditService.log(AuditConstants.UPDATE, AuditConstants.ENTITY_PROJECT, id, null,
                 "Project updated: " + after.name(), before, after);
+        if (leadChanged) {
+            auditRoleChange(before, after, oldLeadId);
+            auditRoleChange(before, after, leadId);
+        }
         return after;
     }
 
@@ -397,6 +408,30 @@ public class ProjectServiceImpl implements ProjectService {
                 hours != null ? hours : DEFAULT_PLANNED_HOURS_WEEK, scope.userId()));
     }
 
+    private void moveLeadRole(Project project, String oldLeadId, ProjectRequest request, ScopeContext scope) {
+        projectMemberRepository.findById(new ProjectMemberId(project.getId(), oldLeadId))
+                .filter(member -> LEAD_ROLE.equals(member.getRole()))
+                .ifPresent(member -> member.setRole(DEFAULT_ROLE));
+        projectMemberRepository.findById(new ProjectMemberId(project.getId(), project.getLeadId()))
+                .ifPresentOrElse(member -> member.setRole(LEAD_ROLE), () -> addLeadAsMember(project, request, scope));
+    }
+
+    private void auditRoleChange(ProjectResponse before, ProjectResponse after, String userId) {
+        ProjectMemberResponse old = findMember(before, userId);
+        ProjectMemberResponse current = findMember(after, userId);
+        if (current == null || (old != null && old.role().equals(current.role()))) {
+            return;
+        }
+        auditService.log(old == null ? AuditConstants.CREATE : AuditConstants.UPDATE,
+                AuditConstants.ENTITY_PROJECT_MEMBER, memberKey(after.id(), userId), userId,
+                current.fullName() + (old == null ? " added to project " : " updated on project ") + after.name(),
+                old, current);
+    }
+
+    private static ProjectMemberResponse findMember(ProjectResponse project, String userId) {
+        return project.members().stream().filter(m -> m.userId().equals(userId)).findFirst().orElse(null);
+    }
+
     private ProjectResponse convertToResponse(Project project) {
         return convertToResponses(List.of(project)).get(project.getId());
     }
@@ -441,7 +476,7 @@ public class ProjectServiceImpl implements ProjectService {
                 p.getLeadId(), lead != null ? lead.getFullName() : null,
                 p.getStatus(), p.getStartDate(), p.getEndDate(), p.getDescription(),
                 members.stream().mapToInt(ProjectMemberResponse::plannedHoursWeek).sum(),
-                members, p.getCreatedBy(), p.getCreatedAt(), p.getUpdatedAt());
+                members, p.getCreatedBy(), p.getCreatedAt(), p.getUpdatedAt(), p.getVersion());
     }
 
     private static ProjectMemberResponse convertToMemberResponse(Project project, ProjectMember member, AppUser user) {

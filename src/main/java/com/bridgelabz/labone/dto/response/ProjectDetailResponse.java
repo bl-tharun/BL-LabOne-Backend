@@ -9,6 +9,7 @@ import java.util.List;
  *
  * @param plannedHoursWeek sum of the members' planned hours a week
  * @param weekStart        Monday of the current week in IST, the week of the team's logged hours
+ * @param version          send it back when updating the project; 409 if the project has changed since
  */
 public record ProjectDetailResponse(
         String id,
@@ -28,6 +29,7 @@ public record ProjectDetailResponse(
         Instant updatedAt,
         ProjectKpiResponse kpis,
         LocalDate weekStart,
-        List<ProjectTeamMemberResponse> team
+        List<ProjectTeamMemberResponse> team,
+        int version
 ) {
 }

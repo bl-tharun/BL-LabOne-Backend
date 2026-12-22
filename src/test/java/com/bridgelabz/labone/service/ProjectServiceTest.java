@@ -18,7 +18,7 @@ import static org.mockito.Mockito.when;
 import com.bridgelabz.labone.constant.AuditConstants;
 import com.bridgelabz.labone.dto.request.ProjectMemberRequest;
 import com.bridgelabz.labone.dto.request.ProjectMemberUpdateRequest;
-import com.bridgelabz.labone.dto.request.ProjectRequest;
+import com.bridgelabz.labone.dto.request.ProjectUpdateRequest;
 import com.bridgelabz.labone.dto.response.ProjectDetailResponse;
 import com.bridgelabz.labone.dto.response.ProjectKpiResponse;
 import com.bridgelabz.labone.dto.response.ProjectMemberResponse;
@@ -136,7 +136,7 @@ class ProjectServiceTest {
     @Test
     void createProject_usesGivenLeadHours() {
         callerIs(ceo());
-        ProjectRequest request = request("SupportIQ", LAB, LEAD);
+        ProjectUpdateRequest request = request("SupportIQ", LAB, LEAD);
         request.setLeadPlannedHoursWeek((short) 12);
 
         service.createProject(request);
@@ -180,7 +180,7 @@ class ProjectServiceTest {
     @Test
     void createProject_endBeforeStart_isRejected() {
         callerIs(ceo());
-        ProjectRequest request = request("SupportIQ", LAB, LEAD);
+        ProjectUpdateRequest request = request("SupportIQ", LAB, LEAD);
         request.setEndDate(request.getStartDate().minusDays(1));
 
         assertThatThrownBy(() -> service.createProject(request)).isInstanceOf(BusinessRuleException.class);
@@ -299,13 +299,45 @@ class ProjectServiceTest {
     }
 
     @Test
-    void updateProject_newLeadWhoIsAMember_keepsTheirMembership() {
+    void updateProject_newLeadWhoIsAMember_swapsRolesAndAuditsBoth() {
         callerIs(labHead());
-        when(projectMemberRepository.existsById(new ProjectMemberId(PROJECT_ID, MEMBER))).thenReturn(true);
+        ProjectMember oldLead = member(LEAD, "Project lead", 8);
+        ProjectMember newLead = member(MEMBER, "Developer", 20);
+        members(oldLead, newLead);
+        existingMember(oldLead);
+        existingMember(newLead);
 
         service.updateProject(PROJECT_ID, request("SupportIQ", LAB, MEMBER));
 
+        assertThat(oldLead.getRole()).isEqualTo("Developer");
+        assertThat(newLead.getRole()).isEqualTo("Project lead");
+        assertThat(newLead.getPlannedHoursWeek()).isEqualTo((short) 20);
         verify(projectMemberRepository, never()).save(any());
+        for (String userId : List.of(LEAD, MEMBER)) {
+            verify(auditService).log(eq(AuditConstants.UPDATE), eq(AuditConstants.ENTITY_PROJECT_MEMBER),
+                    eq(PROJECT_ID + "/" + userId), eq(userId), anyString(), any(), any());
+        }
+    }
+
+    @Test
+    void updateProject_oldLeadWithAnotherRole_keepsIt() {
+        callerIs(labHead());
+        ProjectMember oldLead = member(LEAD, "Architect", 8);
+        existingMember(oldLead);
+
+        service.updateProject(PROJECT_ID, request("SupportIQ", LAB, MEMBER));
+
+        assertThat(oldLead.getRole()).isEqualTo("Architect");
+    }
+
+    @Test
+    void updateProject_staleVersion_isConflict() {
+        callerIs(labHead());
+        ProjectUpdateRequest request = request("SupportIQ v2", LAB, LEAD);
+        request.setVersion(1);
+
+        assertThatThrownBy(() -> service.updateProject(PROJECT_ID, request)).isInstanceOf(ConflictException.class);
+        assertThat(project.getName()).isEqualTo("SupportIQ");
     }
 
     @Test
@@ -551,8 +583,10 @@ class ProjectServiceTest {
         return new ProjectMember(PROJECT_ID, userId, role, (short) hours, "caller");
     }
 
-    private static ProjectRequest request(String name, String coeLabId, String leadId) {
-        ProjectRequest request = new ProjectRequest();
+    // Also valid for create, which ignores the version
+    private static ProjectUpdateRequest request(String name, String coeLabId, String leadId) {
+        ProjectUpdateRequest request = new ProjectUpdateRequest();
+        request.setVersion(0);
         request.setName(name);
         request.setCoeLabId(coeLabId);
         request.setLeadId(leadId);

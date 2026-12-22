@@ -112,11 +112,20 @@ class ProjectIntegrationTest extends IntegrationTest {
                 .andExpect(jsonPath("$.kpis.totalTasks").value(0))
                 .andExpect(jsonPath("$.kpis.donePercent").value(0));
 
-        as(srmHead, json(put("/api/v1/projects/" + id), projectJson("Alpha 2", COE_SRM, moduleLead, "ACTIVE")))
+        as(srmHead, json(put("/api/v1/projects/" + id), updateJson(0, "Alpha 2", COE_SRM, moduleLead, "ACTIVE")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.members[*].role", contains("Project lead", "Developer")))
                 .andExpect(jsonPath("$.members[*].userId", contains(moduleLead, engLead)))
                 .andExpect(jsonPath("$.members[0].lead").value(true));
+
+        // Saved from a copy read before the last update
+        as(srmHead, json(put("/api/v1/projects/" + id), updateJson(0, "Old copy", COE_SRM, moduleLead, "PLANNING")))
+                .andExpect(status().isConflict());
+        as(srmHead, get("/api/v1/projects/" + id))
+                .andExpect(jsonPath("$.name").value("Alpha 2 " + tag))
+                .andExpect(jsonPath("$.version").value(1));
 
         as(srmHead, delete("/api/v1/projects/" + id)).andExpect(status().isNoContent());
         as(srmHead, get("/api/v1/projects/" + id)).andExpect(status().isNotFound());
@@ -187,7 +196,7 @@ class ProjectIntegrationTest extends IntegrationTest {
         as(srmHead, get("/api/v1/projects/" + srm)).andExpect(status().isOk());
         as(srmHead, get("/api/v1/projects/" + cht)).andExpect(status().isNotFound());
         as(engineer, get("/api/v1/projects/" + srm)).andExpect(status().isNotFound());
-        as(srmHead, json(put("/api/v1/projects/" + cht), projectJson("X", COE_CHT, outsider, "ACTIVE")))
+        as(srmHead, json(put("/api/v1/projects/" + cht), updateJson(0, "X", COE_CHT, outsider, "ACTIVE")))
                 .andExpect(status().isNotFound());
         as(srmHead, delete("/api/v1/projects/" + cht)).andExpect(status().isNotFound());
 
@@ -313,6 +322,10 @@ class ProjectIntegrationTest extends IntegrationTest {
         return """
                 {"name":"%s %s","coeLabId":%s,"leadId":"%s","status":"%s","startDate":"2026-12-01","endDate":"2027-03-31"}
                 """.formatted(name, tag, coeLabId == null ? "null" : "\"" + coeLabId + "\"", leadId, status);
+    }
+
+    private String updateJson(int version, String name, String coeLabId, String leadId, String status) {
+        return projectJson(name, coeLabId, leadId, status).replace("{", "{\"version\":" + version + ",");
     }
 
     private static String memberJson(String userId, String role, int hours) {

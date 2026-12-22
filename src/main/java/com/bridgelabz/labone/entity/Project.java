@@ -53,6 +53,10 @@ public class Project {
     @Column(name = "updated_at")
     private Instant updatedAt;
 
+    @Version
+    @Column(name = "version", nullable = false)
+    private int version;
+
     @PrePersist
     protected void onCreate() {
         if (id == null) {
@@ -100,4 +104,6 @@ public class Project {
     public Instant getCreatedAt() { return createdAt; }
 
     public Instant getUpdatedAt() { return updatedAt; }
+
+    public int getVersion() { return version; }
 }

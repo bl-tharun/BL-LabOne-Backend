@@ -3,6 +3,7 @@ package com.bridgelabz.labone.service;
 import com.bridgelabz.labone.dto.request.ProjectMemberRequest;
 import com.bridgelabz.labone.dto.request.ProjectMemberUpdateRequest;
 import com.bridgelabz.labone.dto.request.ProjectRequest;
+import com.bridgelabz.labone.dto.request.ProjectUpdateRequest;
 import com.bridgelabz.labone.dto.response.ProjectDetailResponse;
 import com.bridgelabz.labone.dto.response.ProjectMemberResponse;
 import com.bridgelabz.labone.dto.response.ProjectResponse;
@@ -24,8 +25,11 @@ public interface ProjectService {
     /** The project with its KPIs and the team's hours this week. */
     ProjectDetailResponse getProjectById(String id);
 
-    /** Updates the project. A new lead who is not a member yet is added; the old lead stays a member. */
-    ProjectResponse updateProject(String id, ProjectRequest request);
+    /**
+     * Updates the project; 409 if it changed since the version sent. A new lead gets the lead role, and is added if not
+     * a member yet; the old lead stays a member with a normal role.
+     */
+    ProjectResponse updateProject(String id, ProjectUpdateRequest request);
 
     /** Deletes the project and its memberships; 409 once it has tasks or logged hours. */
     void deleteProject(String id);

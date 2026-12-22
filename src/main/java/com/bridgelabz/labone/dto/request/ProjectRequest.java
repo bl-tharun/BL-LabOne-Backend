@@ -11,7 +11,7 @@ import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 
 /**
- * Request payload for creating or updating a project (PRJ-01).
+ * Request payload for creating a project (PRJ-01); {@link ProjectUpdateRequest} adds the version for updates.
  */
 public class ProjectRequest {
 
