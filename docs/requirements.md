@@ -18,6 +18,12 @@ Problems it solves:
 - Task status goes stale because it isn't tied to logged work.
 - Reporting lines, CoE labs and locations live in a spreadsheet no tool enforces.
 
+Goals for release 1:
+1. Every engineer logs and submits a daily timesheet against projects and tasks.
+2. Managers assign tasks project-first and track them by project and by engineer.
+3. Timesheet entries update task status, and managers approve or return each submitted day.
+4. Access follows designation, CoE lab and reporting line, and every change is audited.
+
 Success measures, 4 weeks after go-live:
 
 | Measure | Target |
@@ -56,7 +62,7 @@ you see by default). Assignment is looser than reporting: CEO and CTO can assign
 | Assistant Practice Head | APH | 60 | Their CoE lab + their reporting line | 1 |
 | Engineering Lead | ENG_LEAD | 50 | Their reporting line | 2 |
 | Module Lead | MODULE_LEAD | 40 | Their team + members of projects they lead | 8 |
-| Senior SE / SE / Associate SE | SSE / SE / ASE | 30 / 20 / 10 | Their own work | 69 |
+| Senior SE / SE / Associate SE | SSE / SE / ASE | 30 / 20 / 10 | Their own work | 69 (10 SSE, 49 SE, 10 ASE) |
 
 ### Permissions matrix
 
@@ -224,10 +230,31 @@ Lists are paged `?page=0&size=25&sort=dueDate,asc` and searchable `?q=`.
 
 ## 7. Screens (18, all from the prototype)
 
-Sign-in · My day · My timesheet · Approvals · Daily / Weekly / Monthly report · Day review (modal) · Assign work ·
-Tasks · Projects · Project detail · People · Profile · People and access (CEO) · Locations and CoE labs ·
-Organisation · Audit log. Leadership dashboards show as "coming soon". Every screen shares the top bar
-(breadcrumb, global search, notifications, theme switch, account menu) and toasts.
+Layout, sidebar navigation, colours and components stay unchanged from the prototype.
+
+| # | Screen | Who sees it | What it does | Req |
+|---|---|---|---|---|
+| 1 | Sign-in | Everyone | Google sign-in; refuses inactive accounts | AUTH-01 |
+| 2 | My day | Module Lead, engineers | Today's timesheet, returned days, open tasks with Log time, recent timesheets, team today (Module Lead) | TS-01, TSK-10 |
+| 3 | My timesheet | Module Lead, engineers | Week strip (Mon to Sat), day entries, add or edit entry form, submit day, week by project | TS-01..05, TS-08 |
+| 4 | Timesheets: approvals | Module Lead and above | Queue of submitted days, direct reports first; review, approve, return, approve all | TS-06, 07 |
+| 5 | Timesheets: daily report | Module Lead and above | Status, hours and time by project per engineer for a chosen day; CSV | RPT-01, 04 |
+| 6 | Timesheets: weekly report | Module Lead and above | Engineer × day grid coloured by status, total against target to date; CSV | RPT-02, 04 |
+| 7 | Timesheets: monthly report | Module Lead and above | Hours by project and by engineer, days approved; CSV | RPT-03, 04 |
+| 8 | Day review (modal) | Approver, the engineer | Entries, summary, approve or return with a note | TS-06 |
+| 9 | Assign work | Module Lead and above | Step 1 project list; step 2 project tasks with filters and New task; step 3 assignment panel with best matches | TSK-02..05 |
+| 10 | Tasks | Everyone (own tasks for engineers) | Status tiles that filter; Board, List, By project and By engineer views | TSK-06, 08, 09 |
+| 11 | Projects | Everyone in scope | Project list with search; add, edit, delete for managers | PRJ-01, 04 |
+| 12 | Project detail | Everyone in scope | KPIs, task table with progress and review actions, team with hours this week | PRJ-02, 03, TSK-07, 10 |
+| 13 | People | Module Lead and above | Search and filters; add, edit, delete for permitted roles | PPL-01, 06 |
+| 14 | Profile | Self and people in scope | Role, reporting line, experience, skills, projects, tasks, timesheets, history | PPL-03, 04, 07 |
+| 15 | People and access | CEO | Every account: designation, location, CoE, manager, status; team-sheet import | PPL-01, 02, 05 |
+| 16 | Locations and CoE labs | CEO, COO, CTO | Lists with add, edit and delete | ORG-01, 02 |
+| 17 | Organisation | Engineering Lead and above | Reporting tree and designation rules | ORG-03, 04 |
+| 18 | Audit log | Engineering Lead and above | Searchable change history | AUD-01 |
+
+Leadership dashboards show as "coming soon". Every screen shares the top bar (breadcrumb, global search,
+notifications, theme switch, account menu) and toasts for confirmations.
 
 ## 8. Plan
 

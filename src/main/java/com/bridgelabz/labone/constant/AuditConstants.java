@@ -22,6 +22,8 @@ public final class AuditConstants {
     public static final String ENTITY_TIMESHEET_DAY = "timesheet_day";
     public static final String ENTITY_TIMESHEET_ENTRY = "timesheet_entry";
     public static final String ENTITY_TASK = "task";
+    public static final String ENTITY_PROJECT = "project";
+    public static final String ENTITY_PROJECT_MEMBER = "project_member";
 
     private AuditConstants() {
     }
