@@ -4,11 +4,16 @@ import com.bridgelabz.labone.dto.request.ProjectMemberRequest;
 import com.bridgelabz.labone.dto.request.ProjectMemberUpdateRequest;
 import com.bridgelabz.labone.dto.request.ProjectRequest;
 import com.bridgelabz.labone.dto.request.ProjectUpdateRequest;
+import com.bridgelabz.labone.dto.response.ProjectAccess;
 import com.bridgelabz.labone.dto.response.ProjectDetailResponse;
 import com.bridgelabz.labone.dto.response.ProjectMemberResponse;
 import com.bridgelabz.labone.dto.response.ProjectResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+
+import java.util.Collection;
+import java.util.Map;
+import java.util.Optional;
 
 /**
  * Projects and their members (PRJ-01 to PRJ-04). A project the caller can't see is a 404; changing one they can see
@@ -24,6 +29,12 @@ public interface ProjectService {
 
     /** The project with its KPIs and the team's hours this week. */
     ProjectDetailResponse getProjectById(String id);
+
+    /** The project if the caller can see it, empty otherwise; for modules that work inside a project. */
+    Optional<ProjectAccess> findVisibleProject(String id);
+
+    /** Names by project id, for display; no scope check. */
+    Map<String, String> getProjectNames(Collection<String> ids);
 
     /**
      * Updates the project; 409 if it changed since the version sent. A new lead gets the lead role, and is added if not

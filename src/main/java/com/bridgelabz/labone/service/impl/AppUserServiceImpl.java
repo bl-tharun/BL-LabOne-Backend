@@ -169,6 +169,13 @@ public class AppUserServiceImpl implements AppUserService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public Map<String, String> getFullNames(Collection<String> ids) {
+        return appUserRepository.findAllById(ids).stream()
+                .collect(Collectors.toMap(AppUser::getId, AppUser::getFullName));
+    }
+
+    @Override
     @Transactional
     public AppUserResponse updateAppUser(String id, AppUserRequest request) {
         ScopeContext scope = scopeService.currentScope();
