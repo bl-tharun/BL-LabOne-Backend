@@ -2,11 +2,13 @@ package com.bridgelabz.labone.service.impl;
 
 import com.bridgelabz.labone.constant.AppConstants;
 import com.bridgelabz.labone.constant.AuditConstants;
+import com.bridgelabz.labone.dto.request.TaskAssignmentRequest;
 import com.bridgelabz.labone.dto.request.TaskRequest;
 import com.bridgelabz.labone.dto.request.TaskStatusRequest;
 import com.bridgelabz.labone.dto.request.TaskUpdateRequest;
 import com.bridgelabz.labone.dto.response.ProjectAccess;
 import com.bridgelabz.labone.dto.response.ScopeContext;
+import com.bridgelabz.labone.dto.response.TaskCandidateResponse;
 import com.bridgelabz.labone.dto.response.TaskDetailResponse;
 import com.bridgelabz.labone.dto.response.TaskHistoryResponse;
 import com.bridgelabz.labone.dto.response.TaskResponse;
@@ -17,6 +19,7 @@ import com.bridgelabz.labone.exception.BusinessRuleException;
 import com.bridgelabz.labone.exception.ConflictException;
 import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.SkillRepository;
+import com.bridgelabz.labone.repository.TaskCandidateRepository;
 import com.bridgelabz.labone.repository.TaskRepository;
 import com.bridgelabz.labone.repository.TaskRepository.TaskMinutes;
 import com.bridgelabz.labone.repository.TaskStatusHistoryRepository;
@@ -53,6 +56,7 @@ import java.util.stream.Stream;
 public class TaskServiceImpl implements TaskService {
 
     private static final String PERMISSION_ADD_TASKS = "ADD_TASKS";
+    private static final String PERMISSION_ASSIGN_TASKS = "ASSIGN_TASKS";
     private static final String PERMISSION_UPDATE_TASK_STATUS = "UPDATE_TASK_STATUS";
     private static final String PERMISSION_REVIEW_TASKS = "REVIEW_TASKS";
     private static final String SCOPE_OWN = "OWN";
@@ -76,6 +80,7 @@ public class TaskServiceImpl implements TaskService {
 
     private final TaskRepository taskRepository;
     private final TaskStatusHistoryRepository historyRepository;
+    private final TaskCandidateRepository candidateRepository;
     private final SkillRepository skillRepository;
     private final ProjectService projectService;
     private final AppUserService appUserService;
@@ -86,6 +91,7 @@ public class TaskServiceImpl implements TaskService {
     public TaskServiceImpl(
             TaskRepository taskRepository,
             TaskStatusHistoryRepository historyRepository,
+            TaskCandidateRepository candidateRepository,
             SkillRepository skillRepository,
             ProjectService projectService,
             AppUserService appUserService,
@@ -94,6 +100,7 @@ public class TaskServiceImpl implements TaskService {
             Clock clock) {
         this.taskRepository = taskRepository;
         this.historyRepository = historyRepository;
+        this.candidateRepository = candidateRepository;
         this.skillRepository = skillRepository;
         this.projectService = projectService;
         this.appUserService = appUserService;
@@ -106,8 +113,8 @@ public class TaskServiceImpl implements TaskService {
     public TaskResponse createTask(String projectId, TaskRequest request) {
         ScopeContext scope = scopeService.currentScope();
         ProjectAccess project = findProjectOrThrow(projectId);
-        requireCanEditTasks(scope, project);
-        validateDates(request);
+        requireCanManageTasks(scope, project, PERMISSION_ADD_TASKS);
+        validateDates(request.getStartDate(), request.getDueDate());
 
         Task task = new Task();
         task.setProjectId(projectId);
@@ -173,10 +180,8 @@ public class TaskServiceImpl implements TaskService {
     public TaskResponse updateTask(String id, TaskUpdateRequest request) {
         ScopeContext scope = scopeService.currentScope();
         Task task = findEditableOrThrow(scope, id);
-        if (request.getVersion() != task.getVersion()) {
-            throw new ConflictException("The task was changed by someone else; reload and try again");
-        }
-        validateDates(request);
+        requireVersion(task, request.getVersion());
+        validateDates(request.getStartDate(), request.getDueDate());
 
         TaskResponse before = convertToResponse(task);
         mapRequestToEntity(request, task);
@@ -227,6 +232,65 @@ public class TaskServiceImpl implements TaskService {
         return after;
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Page<TaskCandidateResponse> getCandidates(String id, String q, Pageable pageable) {
+        ScopeContext scope = scopeService.currentScope();
+        Task task = taskRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Task", id));
+        requireVisible(scope, task);
+        requireCanManageTasks(scope, findProject(task).orElse(null), PERMISSION_ASSIGN_TASKS);
+        return candidateRepository.findCandidates(scope, id, task.getProjectId(), normalizeOptional(q), pageable);
+    }
+
+    @Override
+    public TaskResponse assignTask(String id, TaskAssignmentRequest request) {
+        ScopeContext scope = scopeService.currentScope();
+        Task task = findForUpdateOrThrow(scope, id);
+        requireCanManageTasks(scope, findProject(task).orElse(null), PERMISSION_ASSIGN_TASKS);
+        requireVersion(task, request.version());
+        validateDates(request.startDate(), request.dueDate());
+        if (STATUS_DONE.equals(task.getStatus())) {
+            throw new BusinessRuleException("A task that is DONE can't be assigned");
+        }
+        if (task.getProjectId() == null) {
+            throw new BusinessRuleException("The task has no project");
+        }
+
+        String from = task.getAssigneeId();
+        String to = request.assigneeId().strip();
+        boolean changed = !to.equals(from);
+        if (changed && from != null) {
+            if (!scopeService.canAccessUser(scope, from)) {
+                throw new AccessDeniedException("The task is assigned to someone outside your scope");
+            }
+            requireRankedBelow(scope, from, "The current assignee");
+        }
+        requireRankedBelow(scope, to, "The assignee");
+        projectService.addAssignee(task.getProjectId(), to);
+
+        TaskResponse before = convertToResponse(task);
+        if (changed) {
+            task.setAssigneeId(to);
+            task.setAssignedBy(scope.userId());
+            task.setAssignedAt(clock.instant());
+        }
+        task.setStartDate(request.startDate());
+        task.setDueDate(request.dueDate());
+        task.setPriority(request.priority());
+        TaskResponse after = convertToResponse(taskRepository.saveAndFlush(task));
+        auditService.log(AuditConstants.ASSIGN, AuditConstants.ENTITY_TASK, id, to,
+                "Task " + (from != null && changed ? "reassigned" : "assigned") + " to " + after.assigneeName() + ": "
+                        + after.title(), before, after);
+        return after;
+    }
+
+    /** 404 when the user is out of scope, 422 when they rank at or above the caller (requirements section 2). */
+    private void requireRankedBelow(ScopeContext scope, String userId, String label) {
+        if (!scopeService.canActOnRank(scope, appUserService.getAppUserById(userId).getDesignationCode())) {
+            throw new BusinessRuleException(label + " must be ranked below you");
+        }
+    }
+
     // ---- access ----
 
     private ProjectAccess findProjectOrThrow(String projectId) {
@@ -243,7 +307,7 @@ public class TaskServiceImpl implements TaskService {
 
     private Task findEditableOrThrow(ScopeContext scope, String id) {
         Task task = findForUpdateOrThrow(scope, id);
-        requireCanEditTasks(scope, findProject(task).orElse(null));
+        requireCanManageTasks(scope, findProject(task).orElse(null), PERMISSION_ADD_TASKS);
         return task;
     }
 
@@ -260,11 +324,11 @@ public class TaskServiceImpl implements TaskService {
     }
 
     /**
-     * Module Leads add tasks to projects they lead or are a member of; the designations above them to any project they
+     * Module Leads add and assign tasks in projects they lead or are a member of; the designations above them in any project they
      * can see (requirements §2). {@code project} is null when the caller sees the task only through its assignee.
      */
-    private void requireCanEditTasks(ScopeContext scope, ProjectAccess project) {
-        requirePermission(scope, PERMISSION_ADD_TASKS);
+    private void requireCanManageTasks(ScopeContext scope, ProjectAccess project, String permission) {
+        requirePermission(scope, permission);
         if (scope.managesAllProjects()) {
             return;
         }
@@ -313,8 +377,14 @@ public class TaskServiceImpl implements TaskService {
         }
     }
 
-    private static void validateDates(TaskRequest request) {
-        if (request.getStartDate() != null && request.getDueDate().isBefore(request.getStartDate())) {
+    private static void requireVersion(Task task, int version) {
+        if (version != task.getVersion()) {
+            throw new ConflictException("The task was changed by someone else; reload and try again");
+        }
+    }
+
+    private static void validateDates(LocalDate startDate, LocalDate dueDate) {
+        if (startDate != null && dueDate.isBefore(startDate)) {
             throw new BusinessRuleException("Due date cannot be before the start date");
         }
     }

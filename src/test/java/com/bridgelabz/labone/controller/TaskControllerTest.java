@@ -14,7 +14,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.bridgelabz.labone.dto.request.TaskAssignmentRequest;
 import com.bridgelabz.labone.dto.request.TaskStatusRequest;
+import com.bridgelabz.labone.dto.response.TaskCandidateResponse;
 import com.bridgelabz.labone.dto.response.TaskDetailResponse;
 import com.bridgelabz.labone.dto.response.TaskHistoryResponse;
 import com.bridgelabz.labone.dto.response.TaskResponse;
@@ -125,6 +127,35 @@ class TaskControllerTest {
                 .thenThrow(new BusinessRuleException("A reason is required to block a task"));
         mvc.perform(json(post("/api/v1/tasks/task-1/status"), "{\"status\":\"BLOCKED\"}"))
                 .andExpect(status().isUnprocessableContent());
+    }
+
+    @Test
+    void assignment_passesTheRequest_andValidatesIt() throws Exception {
+        when(service.assignTask("task-1", new TaskAssignmentRequest(
+                "user-1", LocalDate.of(2026, 12, 28), LocalDate.of(2026, 12, 31), "HIGH", 2))).thenReturn(task);
+
+        mvc.perform(json(post("/api/v1/tasks/task-1/assignment"), """
+                        {"assigneeId":"user-1","startDate":"2026-12-28","dueDate":"2026-12-31","priority":"HIGH","version":2}
+                        """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("task-1"));
+        mvc.perform(json(post("/api/v1/tasks/task-1/assignment"), "{\"assigneeId\":\" \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[*].field",
+                        containsInAnyOrder("assigneeId", "startDate", "dueDate", "priority", "version")));
+    }
+
+    @Test
+    void candidates_arePaged() throws Exception {
+        when(service.getCandidates(eq("task-1"), eq("esha"), any())).thenReturn(new PageImpl<>(
+                List.of(new TaskCandidateResponse("user-1", "Esha Engineer", "SE", "Software Engineer",
+                        List.of("Java"), 40, 12, 28, true, 2)), PageRequest.of(0, 25), 1));
+
+        mvc.perform(get("/api/v1/tasks/task-1/candidates").param("q", "esha"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].freeHours").value(28))
+                .andExpect(jsonPath("$.content[0].projectMember").value(true))
+                .andExpect(jsonPath("$.page.totalElements").value(1));
     }
 
     private static MockHttpServletRequestBuilder json(MockHttpServletRequestBuilder request, String body) {

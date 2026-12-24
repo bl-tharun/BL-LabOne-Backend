@@ -1,8 +1,10 @@
 package com.bridgelabz.labone.service;
 
+import com.bridgelabz.labone.dto.request.TaskAssignmentRequest;
 import com.bridgelabz.labone.dto.request.TaskRequest;
 import com.bridgelabz.labone.dto.request.TaskStatusRequest;
 import com.bridgelabz.labone.dto.request.TaskUpdateRequest;
+import com.bridgelabz.labone.dto.response.TaskCandidateResponse;
 import com.bridgelabz.labone.dto.response.TaskDetailResponse;
 import com.bridgelabz.labone.dto.response.TaskResponse;
 import org.springframework.data.domain.Page;
@@ -46,4 +48,17 @@ public interface TaskService {
      * belongs to the review (TSK-07), and a Done task stays Done: 422.
      */
     TaskResponse updateStatus(String id, TaskStatusRequest request);
+
+    /**
+     * One page of the people the caller may assign the task to, best match first: skills, free hours, project
+     * membership (TSK-04). q (optional) matches the name or email.
+     */
+    Page<TaskCandidateResponse> getCandidates(String id, String q, Pageable pageable);
+
+    /**
+     * Assigns or reassigns the task and sets its dates and priority (TSK-02); its status stays. The assignee, and on a
+     * reassignment the current one too, must be in the caller's scope and ranked below the caller. A new assignee who
+     * isn't a project member becomes one (TSK-05). 409 if the task changed since the version sent.
+     */
+    TaskResponse assignTask(String id, TaskAssignmentRequest request);
 }

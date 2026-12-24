@@ -58,14 +58,13 @@ public class ProjectServiceImpl implements ProjectService {
 
     private static final String STATUS_ACTIVE = "ACTIVE";
     private static final String PERMISSION_MANAGE_PROJECTS = "MANAGE_PROJECTS";
-    // Projects are staffed from CoE Lab Head down.
-    private static final Set<String> NOT_STAFFABLE =
-            Set.of(AppConstants.ROLE_CEO, AppConstants.ROLE_COO, AppConstants.ROLE_CTO);
 
     private static final String LEAD_ROLE = "Project lead";
     // Same as the column default; given to a former lead.
     private static final String DEFAULT_ROLE = "Developer";
     private static final short DEFAULT_PLANNED_HOURS_WEEK = 8;
+    // For someone who becomes a member by being assigned a task (TSK-05)
+    private static final short ASSIGNEE_PLANNED_HOURS_WEEK = 4;
 
     private final ProjectRepository projectRepository;
     private final ProjectMemberRepository projectMemberRepository;
@@ -259,13 +258,30 @@ public class ProjectServiceImpl implements ProjectService {
         if (projectMemberRepository.existsById(new ProjectMemberId(projectId, userId))) {
             throw new ConflictException("User is already a member of this project");
         }
+        return saveNewMember(scope, project, user, request.getRole().strip(), request.getPlannedHoursWeek());
+    }
 
+    @Override
+    public void addAssignee(String projectId, String userId) {
+        ScopeContext scope = scopeService.currentScope();
+        // Locked even for a member, so they can't be removed while the task is being assigned to them
+        Project project = projectRepository.findByIdForUpdate(projectId)
+                .orElseThrow(() -> new ResourceNotFoundException("Project", projectId));
+        AppUser user = validateStaff(scope, userId, "Assignee");
+        if (!projectMemberRepository.existsById(new ProjectMemberId(projectId, userId))) {
+            saveNewMember(scope, project, user, DEFAULT_ROLE, ASSIGNEE_PLANNED_HOURS_WEEK);
+        }
+    }
+
+    private ProjectMemberResponse saveNewMember(ScopeContext scope, Project project, AppUser user, String role,
+            Short plannedHoursWeek) {
         ProjectMember member = projectMemberRepository.save(new ProjectMember(
-                projectId, userId, request.getRole().strip(), request.getPlannedHoursWeek(), scope.userId()));
+                project.getId(), user.getId(), role, plannedHoursWeek, scope.userId()));
 
         ProjectMemberResponse response = convertToMemberResponse(project, member, user);
-        auditService.log(AuditConstants.CREATE, AuditConstants.ENTITY_PROJECT_MEMBER, memberKey(projectId, userId),
-                userId, response.fullName() + " added to project " + project.getName(), null, response);
+        auditService.log(AuditConstants.CREATE, AuditConstants.ENTITY_PROJECT_MEMBER,
+                memberKey(project.getId(), user.getId()), user.getId(),
+                response.fullName() + " added to project " + project.getName(), null, response);
         return response;
     }
 
@@ -360,7 +376,7 @@ public class ProjectServiceImpl implements ProjectService {
         if (!STATUS_ACTIVE.equals(user.getStatus())) {
             throw new BusinessRuleException(label + " must be ACTIVE");
         }
-        if (NOT_STAFFABLE.contains(user.getDesignationCode().toUpperCase(Locale.ROOT))) {
+        if (AppConstants.NOT_STAFFABLE_ROLES.contains(user.getDesignationCode().toUpperCase(Locale.ROOT))) {
             throw new BusinessRuleException(label + " must be a CoE Lab Head or below");
         }
         return user;

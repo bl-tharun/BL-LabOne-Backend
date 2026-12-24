@@ -33,6 +33,13 @@ public interface ProjectService {
     /** The project if the caller can see it, empty otherwise; for modules that work inside a project. */
     Optional<ProjectAccess> findVisibleProject(String id);
 
+    /**
+     * Checks that the user can work on the project (in the caller's scope, active, CoE Lab Head or below) and adds them
+     * at 4 hours a week if they aren't a member (TSK-05). The caller must have checked access to the project: unlike
+     * {@link #addMember} this doesn't need the permission to manage projects, which Module Leads don't have.
+     */
+    void addAssignee(String projectId, String userId);
+
     /** Names by project id, for display; no scope check. */
     Map<String, String> getProjectNames(Collection<String> ids);
 

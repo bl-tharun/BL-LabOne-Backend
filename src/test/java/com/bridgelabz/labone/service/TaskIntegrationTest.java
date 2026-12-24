@@ -40,7 +40,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
-/** Tasks API on real TiDB (BLO-26): scope by role, filters, skills, status history and the timesheet's updates. */
+/** Tasks API on real TiDB (BLO-26, BLO-27): scope by role, filters, status history, assignment and candidates. */
 class TaskIntegrationTest extends IntegrationTest {
 
     private static final String COE_SRM = "2e85e83b-f07c-11f1-83a0-0630e78fb6d3";
@@ -97,6 +97,7 @@ class TaskIntegrationTest extends IntegrationTest {
         jdbc.update("DELETE FROM task_status_history WHERE task_id IN " + tasks, ids);
         jdbc.update("DELETE FROM task_skill WHERE task_id IN " + tasks, ids);
         jdbc.update("DELETE FROM task WHERE created_by IN " + in, ids);
+        jdbc.update("DELETE FROM user_skill WHERE user_id IN " + in, ids);
         jdbc.update("DELETE FROM skill WHERE name LIKE ?", "%" + tag);
         jdbc.update("DELETE FROM project_member WHERE project_id IN (SELECT id FROM project WHERE created_by IN " + in + ")", ids);
         jdbc.update("DELETE FROM project WHERE created_by IN " + in, ids);
@@ -250,6 +251,76 @@ class TaskIntegrationTest extends IntegrationTest {
         as(engLead, delete("/api/v1/tasks/" + id)).andExpect(status().isConflict()); // hours are logged on it
     }
 
+    @Test
+    void assign_reassign_andAutoAddTheMember() throws Exception {
+        member(project, moduleLead);
+        String newcomer = user("Newcomer", "ASE", COE_SRM, moduleLead);
+        String id = task(project, null, "TODO", today, "LOW");
+        String url = "/api/v1/tasks/" + id + "/assignment";
+
+        as(engineer, json(post(url), assignJson(newcomer, 0))).andExpect(status().isForbidden());
+        as(chtHead, json(post(url), assignJson(outsider, 0))).andExpect(status().isNotFound());
+        as(moduleLead, json(post(url), assignJson(colleague, 0))).andExpect(status().isNotFound()); // not their team
+        as(moduleLead, json(post(url), assignJson(moduleLead, 0))).andExpect(status().isUnprocessableContent());
+        as(ceo, json(post(url), assignJson(cto, 0))).andExpect(status().isUnprocessableContent());
+
+        as(moduleLead, json(post(url), assignJson(newcomer, 0)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.assigneeName").value("Newcomer " + tag))
+                .andExpect(jsonPath("$.assignedByName").value("ModuleLead " + tag))
+                .andExpect(jsonPath("$.priority").value("HIGH"))
+                .andExpect(jsonPath("$.version").value(1));
+        assertThat(jdbc.queryForObject(
+                "SELECT planned_hours_week FROM project_member WHERE project_id = ? AND user_id = ?",
+                Integer.class, project, newcomer)).isEqualTo(4);
+
+        as(moduleLead, json(post(url), assignJson(engineer, 0))).andExpect(status().isConflict());
+        as(moduleLead, json(post(url), assignJson(engineer, 1)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.assigneeId").value(engineer));
+        as(engLead, json(post(url), assignJson(colleague, 2))).andExpect(status().isOk());
+        as(moduleLead, json(post(url), assignJson(engineer, 3))).andExpect(status().isForbidden()); // colleague's task
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_log WHERE action = 'ASSIGN' AND entity_id = ?", Integer.class, id)).isEqualTo(3);
+    }
+
+    @Test
+    void candidates_areRankedBySkillsThenFreeHoursThenMembership() throws Exception {
+        int java = skill("Java " + tag);
+        int react = skill("React " + tag);
+        String id = task(project, null, "TODO", today, "LOW");
+        jdbc.update("INSERT INTO task_skill (task_id, skill_id) VALUES (?, ?), (?, ?)", id, java, id, react);
+        // engineer and colleague are members at the default 8 hours; the project is ACTIVE
+        String both = user("Both", "SE", COE_SRM, engLead);
+        String expert = user("Expert", "SE", COE_SRM, engLead);
+        String inactive = user("Inactive", "SE", COE_SRM, engLead);
+        jdbc.update("UPDATE app_user SET status = 'INACTIVE' WHERE id = ?", inactive);
+        userSkill(both, java, 1);
+        userSkill(both, react, 1);
+        userSkill(expert, java, 5);
+        userSkill(colleague, java, 2);
+        userSkill(inactive, java, 5);
+        task(project, engineer, "IN_PROGRESS", today, "LOW");
+        String url = "/api/v1/tasks/" + id + "/candidates";
+
+        // The Module Lead has no skill match but is free; the engineer has 8 planned hours
+        as(engLead, get(url))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[*].userId", contains(both, expert, colleague, moduleLead, engineer)))
+                .andExpect(jsonPath("$.content[0].matchedSkills", contains("Java " + tag, "React " + tag)))
+                .andExpect(jsonPath("$.content[2].freeHours").value(32))
+                .andExpect(jsonPath("$.content[2].projectMember").value(true))
+                .andExpect(jsonPath("$.content[3].freeHours").value(40))
+                .andExpect(jsonPath("$.content[3].projectMember").value(false))
+                .andExpect(jsonPath("$.content[4].openTasks").value(1));
+        as(engLead, get(url).param("q", "expert " + tag).param("size", "1"))
+                .andExpect(jsonPath("$.content[*].userId", contains(expert)))
+                .andExpect(jsonPath("$.page.totalElements").value(1));
+        as(ceo, get(url).param("q", "cto " + tag)).andExpect(jsonPath("$.content", empty()));
+        as(engineer, get(url)).andExpect(status().isForbidden());
+        as(outsider, get(url)).andExpect(status().isNotFound());
+    }
+
     // ---- helpers ----
 
     private ResultActions as(String userId, MockHttpServletRequestBuilder request) throws Exception {
@@ -320,7 +391,19 @@ class TaskIntegrationTest extends IntegrationTest {
         return id;
     }
 
-    private void skill(String name) {
-        jdbc.update("INSERT INTO skill (id, name) VALUES (?, ?)", skillRepository.nextId(), name);
+    private int skill(String name) {
+        int id = skillRepository.nextId();
+        jdbc.update("INSERT INTO skill (id, name) VALUES (?, ?)", id, name);
+        return id;
+    }
+
+    private void userSkill(String userId, int skillId, int level) {
+        jdbc.update("INSERT INTO user_skill (user_id, skill_id, level) VALUES (?, ?, ?)", userId, skillId, level);
+    }
+
+    private String assignJson(String assigneeId, int version) {
+        return """
+                {"assigneeId":"%s","startDate":"%s","dueDate":"%s","priority":"HIGH","version":%d}
+                """.formatted(assigneeId, today, today.plusDays(2), version);
     }
 }

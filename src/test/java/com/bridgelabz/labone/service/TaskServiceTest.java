@@ -7,6 +7,8 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -14,10 +16,13 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.bridgelabz.labone.constant.AuditConstants;
+import com.bridgelabz.labone.dto.request.TaskAssignmentRequest;
 import com.bridgelabz.labone.dto.request.TaskStatusRequest;
 import com.bridgelabz.labone.dto.request.TaskUpdateRequest;
+import com.bridgelabz.labone.dto.response.AppUserResponse;
 import com.bridgelabz.labone.dto.response.ProjectAccess;
 import com.bridgelabz.labone.dto.response.ScopeContext;
+import com.bridgelabz.labone.dto.response.TaskCandidateResponse;
 import com.bridgelabz.labone.dto.response.TaskResponse;
 import com.bridgelabz.labone.entity.Skill;
 import com.bridgelabz.labone.entity.Task;
@@ -26,6 +31,7 @@ import com.bridgelabz.labone.exception.BusinessRuleException;
 import com.bridgelabz.labone.exception.ConflictException;
 import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.repository.SkillRepository;
+import com.bridgelabz.labone.repository.TaskCandidateRepository;
 import com.bridgelabz.labone.repository.TaskRepository;
 import com.bridgelabz.labone.repository.TaskRepository.TaskMinutes;
 import com.bridgelabz.labone.repository.TaskStatusHistoryRepository;
@@ -49,6 +55,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.core.PropertyReferenceException;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -61,6 +68,7 @@ class TaskServiceTest {
     private static final String TASK_ID = "task-1";
     private static final String PROJECT_ID = "project-1";
     private static final String ENGINEER = "engineer-1";
+    private static final String OTHER = "engineer-2";
 
     // 20:00 UTC on the 20th is already the 21st in IST
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-20T20:00:00Z"), ZoneOffset.UTC);
@@ -68,6 +76,7 @@ class TaskServiceTest {
 
     @Mock TaskRepository taskRepository;
     @Mock TaskStatusHistoryRepository historyRepository;
+    @Mock TaskCandidateRepository candidateRepository;
     @Mock SkillRepository skillRepository;
     @Mock ProjectService projectService;
     @Mock AppUserService appUserService;
@@ -79,8 +88,8 @@ class TaskServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new TaskServiceImpl(taskRepository, historyRepository, skillRepository, projectService,
-                appUserService, scopeService, auditService, CLOCK);
+        service = new TaskServiceImpl(taskRepository, historyRepository, candidateRepository, skillRepository,
+                projectService, appUserService, scopeService, auditService, CLOCK);
 
         task = new Task();
         task.setId(TASK_ID);
@@ -346,6 +355,185 @@ class TaskServiceTest {
         assertThat(move("TODO", null).status()).isEqualTo("TODO");
     }
 
+    // ---- assignment ----
+
+    @Test
+    void assign_setsOwnerDatesAndPriority_addsTheMemberAndAudits() {
+        moduleLead();
+        task.setAssigneeId(null);
+        user(ENGINEER, "SE", true);
+
+        TaskResponse response = assign(ENGINEER);
+
+        assertThat(response.assigneeId()).isEqualTo(ENGINEER);
+        assertThat(response.assigneeName()).isEqualTo("Esha Engineer");
+        assertThat(response.assignedBy()).isEqualTo("caller");
+        assertThat(response.assignedAt()).isEqualTo(CLOCK.instant());
+        assertThat(response.startDate()).isEqualTo(TODAY_IST);
+        assertThat(response.dueDate()).isEqualTo(TODAY_IST.plusDays(5));
+        assertThat(response.priority()).isEqualTo("HIGH");
+        assertThat(response.status()).isEqualTo("TODO");
+        verify(projectService).addAssignee(PROJECT_ID, ENGINEER);
+        verify(auditService).log(eq(AuditConstants.ASSIGN), eq(AuditConstants.ENTITY_TASK), eq(TASK_ID), eq(ENGINEER),
+                startsWith("Task assigned"), any(), eq(response));
+    }
+
+    @Test
+    void reassign_movesTheTaskAndKeepsItsStatus() {
+        moduleLead();
+        task.setStatus("BLOCKED");
+        task.setBlockedReason("No access");
+        user(ENGINEER, "SE", true);
+        user(OTHER, "SE", true);
+
+        TaskResponse response = assign(OTHER);
+
+        assertThat(response.assigneeId()).isEqualTo(OTHER);
+        assertThat(response.status()).isEqualTo("BLOCKED");
+        assertThat(response.blockedReason()).isEqualTo("No access");
+        verify(auditService).log(eq(AuditConstants.ASSIGN), eq(AuditConstants.ENTITY_TASK), eq(TASK_ID), eq(OTHER),
+                startsWith("Task reassigned"), any(), eq(response));
+    }
+
+    @Test
+    void assign_samePerson_changesDatesButNotWhoAssigned() {
+        moduleLead();
+        task.setAssignedBy("lead-0");
+        user(ENGINEER, "SE", true);
+
+        TaskResponse response = assign(ENGINEER);
+
+        assertThat(response.assignedBy()).isEqualTo("lead-0");
+        assertThat(response.assignedAt()).isNull();
+        assertThat(response.dueDate()).isEqualTo(TODAY_IST.plusDays(5));
+    }
+
+    @Test
+    void assign_assigneeRankedAtOrAboveTheCaller_isRefused() {
+        moduleLead();
+        task.setAssigneeId(null);
+        user(OTHER, "MODULE_LEAD", false);
+
+        assertThatThrownBy(() -> assign(OTHER)).isInstanceOf(BusinessRuleException.class);
+        assertNotAssigned(null);
+    }
+
+    @Test
+    void reassign_fromSomeoneRankedAtOrAboveTheCaller_isRefused() {
+        moduleLead();
+        user(ENGINEER, "ENG_LEAD", false);
+
+        assertThatThrownBy(() -> assign(OTHER))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("current assignee");
+        assertNotAssigned(ENGINEER);
+    }
+
+    @Test
+    void reassign_fromSomeoneOutOfScope_isForbidden() {
+        callerIs("MODULE_LEAD", "TEAM_AND_LED_PROJECTS", Set.of("caller", OTHER));
+
+        assertThatThrownBy(() -> assign(OTHER)).isInstanceOf(AccessDeniedException.class);
+        assertNotAssigned(ENGINEER);
+    }
+
+    @Test
+    void assign_assigneeOutOfScope_is404() {
+        moduleLead();
+        task.setAssigneeId(null);
+        when(appUserService.getAppUserById(OTHER)).thenThrow(new ResourceNotFoundException("User", OTHER));
+
+        assertThatThrownBy(() -> assign(OTHER)).isInstanceOf(ResourceNotFoundException.class);
+        assertNotAssigned(null);
+    }
+
+    @Test
+    void assign_assigneeWhoCannotJoinTheProject_isRefused() {
+        callerIs("CEO", "ORG", Set.of());
+        task.setAssigneeId(null);
+        user(OTHER, "COO", true);
+        doThrow(new BusinessRuleException("Assignee must be a CoE Lab Head or below"))
+                .when(projectService).addAssignee(PROJECT_ID, OTHER);
+
+        assertThatThrownBy(() -> assign(OTHER)).isInstanceOf(BusinessRuleException.class);
+        assertNotAssigned(null);
+    }
+
+    @Test
+    void assign_taskOutOfScope_is404() {
+        callerIs("ENG_LEAD", "REPORTING_LINE", Set.of("caller"));
+        when(projectService.findVisibleProject(PROJECT_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> assign(OTHER)).isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void assign_isForbiddenForEngineers_andForModuleLeadsNotOnTheProject() {
+        engineer();
+        assertThatThrownBy(() -> assign(OTHER)).isInstanceOf(AccessDeniedException.class);
+
+        moduleLead();
+        projectVisible(false);
+        assertThatThrownBy(() -> assign(OTHER)).isInstanceOf(AccessDeniedException.class);
+        assertNotAssigned(ENGINEER);
+    }
+
+    @Test
+    void assign_staleVersion_isConflict() {
+        moduleLead();
+
+        assertThatThrownBy(() -> service.assignTask(TASK_ID,
+                new TaskAssignmentRequest(OTHER, TODAY_IST, TODAY_IST, "HIGH", 3)))
+                .isInstanceOf(ConflictException.class);
+        assertNotAssigned(ENGINEER);
+    }
+
+    @Test
+    void assign_dueBeforeStart_orDoneTask_isRefused() {
+        moduleLead();
+        assertThatThrownBy(() -> service.assignTask(TASK_ID,
+                new TaskAssignmentRequest(OTHER, TODAY_IST, TODAY_IST.minusDays(1), "HIGH", 0)))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("Due date");
+
+        task.setStatus("DONE");
+        assertThatThrownBy(() -> assign(OTHER))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("DONE");
+        assertNotAssigned(ENGINEER);
+    }
+
+    // ---- candidates ----
+
+    @Test
+    void candidates_areLookedUpForTheTasksProjectInTheCallersScope() {
+        moduleLead();
+        ScopeContext scope = scopeService.currentScope();
+        Pageable pageable = PageRequest.of(0, 25);
+        Page<TaskCandidateResponse> page = new PageImpl<>(List.of(new TaskCandidateResponse(
+                ENGINEER, "Esha Engineer", "SE", "Software Engineer", List.of("Java"), 40, 12, 28, true, 2)));
+        when(taskRepository.findById(TASK_ID)).thenReturn(Optional.of(task));
+        when(candidateRepository.findCandidates(scope, TASK_ID, PROJECT_ID, "esha", pageable)).thenReturn(page);
+
+        assertThat(service.getCandidates(TASK_ID, " esha ", pageable)).isSameAs(page);
+    }
+
+    @Test
+    void candidates_needTheSameAccessAsAssigning() {
+        Pageable pageable = PageRequest.of(0, 25);
+        when(taskRepository.findById(TASK_ID)).thenReturn(Optional.of(task));
+
+        engineer();
+        assertThatThrownBy(() -> service.getCandidates(TASK_ID, null, pageable))
+                .isInstanceOf(AccessDeniedException.class);
+        moduleLead();
+        projectVisible(false);
+        assertThatThrownBy(() -> service.getCandidates(TASK_ID, null, pageable))
+                .isInstanceOf(AccessDeniedException.class);
+        callerIs("ENG_LEAD", "REPORTING_LINE", Set.of("caller"));
+        when(projectService.findVisibleProject(PROJECT_ID)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.getCandidates(TASK_ID, null, pageable))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verifyNoInteractions(candidateRepository);
+    }
+
     // ---- lists ----
 
     @Test
@@ -409,6 +597,29 @@ class TaskServiceTest {
 
     // ---- helpers ----
 
+    private void moduleLead() {
+        callerIs("MODULE_LEAD", "TEAM_AND_LED_PROJECTS", Set.of("caller", ENGINEER, OTHER));
+    }
+
+    private void user(String id, String designation, boolean rankedBelowCaller) {
+        AppUserResponse user = new AppUserResponse();
+        user.setId(id);
+        user.setDesignationCode(designation);
+        when(appUserService.getAppUserById(id)).thenReturn(user);
+        lenient().when(scopeService.canActOnRank(any(), eq(designation))).thenReturn(rankedBelowCaller);
+    }
+
+    private TaskResponse assign(String assigneeId) {
+        return service.assignTask(TASK_ID,
+                new TaskAssignmentRequest(assigneeId, TODAY_IST, TODAY_IST.plusDays(5), "HIGH", 0));
+    }
+
+    private void assertNotAssigned(String assigneeId) {
+        assertThat(task.getAssigneeId()).isEqualTo(assigneeId);
+        verify(taskRepository, never()).saveAndFlush(any());
+        verifyNoInteractions(auditService);
+    }
+
     private void engineer() {
         callerIs(ENGINEER, "SE", "OWN", Set.of(ENGINEER));
     }
@@ -420,7 +631,7 @@ class TaskServiceTest {
     private void callerIs(String userId, String designation, String scopeLevel, Set<String> visibleUserIds) {
         boolean orgWide = "ORG".equals(scopeLevel);
         Set<String> permissions = "OWN".equals(scopeLevel)
-                ? Set.of("UPDATE_TASK_STATUS") : Set.of("ADD_TASKS", "UPDATE_TASK_STATUS", "REVIEW_TASKS");
+                ? Set.of("UPDATE_TASK_STATUS") : Set.of("ADD_TASKS", "ASSIGN_TASKS", "UPDATE_TASK_STATUS", "REVIEW_TASKS");
         ScopeContext scope = new ScopeContext(userId, designation, (short) 50, scopeLevel, permissions, null, "lab-1",
                 orgWide, visibleUserIds, Set.of(), Set.of());
         lenient().when(scopeService.currentScope()).thenReturn(scope);

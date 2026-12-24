@@ -123,6 +123,46 @@ class ProjectServiceTest {
         assertThat(service.findVisibleProject(PROJECT_ID).orElseThrow().leadOrMember()).isTrue();
     }
 
+    // ---- assignees ----
+
+    @Test
+    void addAssignee_nonMember_joinsAtFourHours_withoutTheManageProjectsPermission() {
+        callerIs(moduleLead());
+
+        service.addAssignee(PROJECT_ID, MEMBER);
+
+        ProjectMember added = savedMember();
+        assertThat(added.getUserId()).isEqualTo(MEMBER);
+        assertThat(added.getRole()).isEqualTo("Developer");
+        assertThat(added.getPlannedHoursWeek()).isEqualTo((short) 4);
+        assertThat(added.getAddedBy()).isEqualTo("caller");
+        verify(auditService).log(eq(AuditConstants.CREATE), eq(AuditConstants.ENTITY_PROJECT_MEMBER),
+                eq(PROJECT_ID + "/" + MEMBER), eq(MEMBER), anyString(), isNull(), any());
+    }
+
+    @Test
+    void addAssignee_member_changesNothing() {
+        callerIs(moduleLead());
+        when(projectMemberRepository.existsById(new ProjectMemberId(PROJECT_ID, MEMBER))).thenReturn(true);
+
+        service.addAssignee(PROJECT_ID, MEMBER);
+
+        verify(projectMemberRepository, never()).save(any());
+        verifyNoInteractions(auditService);
+    }
+
+    @Test
+    void addAssignee_inactiveOrCLevel_isRefused() {
+        callerIs(ceo());
+        user(MEMBER, "Mina Member", "SE", "INACTIVE");
+        assertThatThrownBy(() -> service.addAssignee(PROJECT_ID, MEMBER))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("ACTIVE");
+        user(MEMBER, "Mina Member", "COO", "ACTIVE");
+        assertThatThrownBy(() -> service.addAssignee(PROJECT_ID, MEMBER))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("CoE Lab Head");
+        verify(projectMemberRepository, never()).save(any());
+    }
+
     // ---- create ----
 
     @Test
@@ -548,6 +588,10 @@ class ProjectServiceTest {
 
     private static ScopeContext ceo() {
         return scope("CEO", "ORG", null, Set.of("MANAGE_PROJECTS"), Set.of());
+    }
+
+    private static ScopeContext moduleLead() {
+        return scope("MODULE_LEAD", "TEAM_AND_LED_PROJECTS", LAB, Set.of("ASSIGN_TASKS"), Set.of("caller", MEMBER));
     }
 
     private static ScopeContext labHead() {

@@ -1,9 +1,11 @@
 package com.bridgelabz.labone.controller;
 
 import com.bridgelabz.labone.constant.AppConstants;
+import com.bridgelabz.labone.dto.request.TaskAssignmentRequest;
 import com.bridgelabz.labone.dto.request.TaskRequest;
 import com.bridgelabz.labone.dto.request.TaskStatusRequest;
 import com.bridgelabz.labone.dto.request.TaskUpdateRequest;
+import com.bridgelabz.labone.dto.response.TaskCandidateResponse;
 import com.bridgelabz.labone.dto.response.TaskDetailResponse;
 import com.bridgelabz.labone.dto.response.TaskResponse;
 import com.bridgelabz.labone.service.TaskService;
@@ -26,7 +28,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Tasks and their status (TSK-01, 03, 06, 08, 10). Scope and permissions are checked in the service.
+ * Tasks and their status (TSK-01 to 06, 08, 10). Scope and permissions are checked in the service.
  */
 @Tag(name = "Tasks", description = "Tasks of projects, their status and history")
 @RestController
@@ -99,5 +101,22 @@ public class TaskController {
     @PostMapping("/tasks/{id}/status")
     public TaskResponse updateStatus(@PathVariable String id, @Valid @RequestBody TaskStatusRequest request) {
         return taskService.updateStatus(id, request);
+    }
+
+    @Operation(summary = "List the people the task can be assigned to, best match first",
+            description = "Ranked by matching skills, free hours, then project membership; ?sort= is ignored.")
+    @GetMapping("/tasks/{id}/candidates")
+    public PagedModel<TaskCandidateResponse> getCandidates(
+            @PathVariable String id,
+            @RequestParam(required = false) String q,
+            @ParameterObject Pageable pageable) {
+        return new PagedModel<>(taskService.getCandidates(id, q, pageable));
+    }
+
+    @Operation(summary = "Assign or reassign a task; a new assignee joins the project at 4 hours a week",
+            description = "422 if the assignee is not ranked below the caller; 409 if the task changed since the version sent.")
+    @PostMapping("/tasks/{id}/assignment")
+    public TaskResponse assignTask(@PathVariable String id, @Valid @RequestBody TaskAssignmentRequest request) {
+        return taskService.assignTask(id, request);
     }
 }
