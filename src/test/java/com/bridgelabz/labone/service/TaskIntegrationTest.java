@@ -236,14 +236,17 @@ class TaskIntegrationTest extends IntegrationTest {
                  "workStatus":"IN_PROGRESS","description":"Got access"}
                 """.formatted(project, id))).andExpect(status().isCreated());
         as(engineer, json(post(url), "{\"status\":\"IN_REVIEW\"}")).andExpect(status().isOk());
-        as(engLead, json(post(url), "{\"status\":\"DONE\"}")).andExpect(status().isUnprocessableContent());
+        as(engineer, json(post(url), "{\"status\":\"DONE\"}")).andExpect(status().isForbidden());
+        as(engLead, json(post(url), "{\"status\":\"DONE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completedOn").value(today.toString()));
 
         as(engLead, get("/api/v1/tasks/" + id))
-                .andExpect(jsonPath("$.task.status").value("IN_REVIEW"))
+                .andExpect(jsonPath("$.task.status").value("DONE"))
                 .andExpect(jsonPath("$.task.blockedReason").isEmpty())
                 .andExpect(jsonPath("$.task.loggedHours").value(1.5))
-                .andExpect(jsonPath("$.history[*].toStatus", containsInAnyOrder("BLOCKED", "IN_PROGRESS", "IN_REVIEW")))
-                .andExpect(jsonPath("$.history[*].source", containsInAnyOrder("MANUAL", "TIMESHEET", "MANUAL")));
+                .andExpect(jsonPath("$.history[*].toStatus", containsInAnyOrder("BLOCKED", "IN_PROGRESS", "IN_REVIEW", "DONE")))
+                .andExpect(jsonPath("$.history[*].source", containsInAnyOrder("MANUAL", "TIMESHEET", "MANUAL", "MANUAL")));
         as(engLead, delete("/api/v1/tasks/" + id)).andExpect(status().isConflict()); // hours are logged on it
     }
 

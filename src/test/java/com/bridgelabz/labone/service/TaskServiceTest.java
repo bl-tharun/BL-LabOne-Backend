@@ -44,6 +44,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -278,8 +279,8 @@ class TaskServiceTest {
 
     @ParameterizedTest
     @CsvSource({
-            "TODO,TODO", "TODO,DONE", "IN_PROGRESS,DONE", "BLOCKED,DONE",
-            "IN_REVIEW,IN_PROGRESS", "IN_REVIEW,DONE", "DONE,TODO", "DONE,IN_PROGRESS"})
+            "TODO,TODO", "IN_REVIEW,IN_PROGRESS", "IN_REVIEW,IN_REVIEW",
+            "DONE,TODO", "DONE,IN_PROGRESS", "DONE,DONE"})
     void status_otherMoves_areRefused(String from, String to) {
         callerIs("CEO", "ORG", Set.of());
         task.setStatus(from);
@@ -287,6 +288,22 @@ class TaskServiceTest {
         assertThatThrownBy(() -> move(to, "Because")).isInstanceOf(BusinessRuleException.class);
         assertThat(task.getStatus()).isEqualTo(from);
         verifyNoInteractions(historyRepository, auditService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"TODO", "IN_PROGRESS", "BLOCKED", "IN_REVIEW"})
+    void status_doneIsForManagersOnly_andSetsTheIstCompletionDate(String from) {
+        task.setStatus(from);
+        engineer();
+        assertThatThrownBy(() -> move("DONE", null)).isInstanceOf(AccessDeniedException.class);
+        assertThat(task.getStatus()).isEqualTo(from);
+
+        callerIs("MODULE_LEAD", "TEAM_AND_LED_PROJECTS", Set.of("caller", ENGINEER));
+        TaskResponse response = move("DONE", null);
+        assertThat(response.status()).isEqualTo("DONE");
+        assertThat(response.completedOn()).isEqualTo(TODAY_IST);
+        assertThat(response.blockedReason()).isNull();
+        assertThat(savedHistory().getFromStatus()).isEqualTo(from);
     }
 
     @Test
@@ -403,7 +420,7 @@ class TaskServiceTest {
     private void callerIs(String userId, String designation, String scopeLevel, Set<String> visibleUserIds) {
         boolean orgWide = "ORG".equals(scopeLevel);
         Set<String> permissions = "OWN".equals(scopeLevel)
-                ? Set.of("UPDATE_TASK_STATUS") : Set.of("ADD_TASKS", "UPDATE_TASK_STATUS");
+                ? Set.of("UPDATE_TASK_STATUS") : Set.of("ADD_TASKS", "UPDATE_TASK_STATUS", "REVIEW_TASKS");
         ScopeContext scope = new ScopeContext(userId, designation, (short) 50, scopeLevel, permissions, null, "lab-1",
                 orgWide, visibleUserIds, Set.of(), Set.of());
         lenient().when(scopeService.currentScope()).thenReturn(scope);

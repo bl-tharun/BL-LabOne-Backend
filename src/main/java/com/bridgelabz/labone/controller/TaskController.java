@@ -95,7 +95,7 @@ public class TaskController {
         taskService.deleteTask(id);
     }
 
-    @Operation(summary = "Change a task's status; BLOCKED needs a reason, DONE is only set by a review")
+    @Operation(summary = "Change a task's status; BLOCKED needs a reason, DONE is for managers only")
     @PostMapping("/tasks/{id}/status")
     public TaskResponse updateStatus(@PathVariable String id, @Valid @RequestBody TaskStatusRequest request) {
         return taskService.updateStatus(id, request);

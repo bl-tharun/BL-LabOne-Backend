@@ -141,6 +141,7 @@ public class Task {
     public void setBlockedReason(String blockedReason) { this.blockedReason = blockedReason; }
 
     public LocalDate getCompletedOn() { return completedOn; }
+    public void setCompletedOn(LocalDate completedOn) { this.completedOn = completedOn; }
 
     public String getCreatedBy() { return createdBy; }
     public void setCreatedBy(String createdBy) { this.createdBy = createdBy; }

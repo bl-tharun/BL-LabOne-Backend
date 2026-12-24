@@ -54,6 +54,7 @@ public class TaskServiceImpl implements TaskService {
 
     private static final String PERMISSION_ADD_TASKS = "ADD_TASKS";
     private static final String PERMISSION_UPDATE_TASK_STATUS = "UPDATE_TASK_STATUS";
+    private static final String PERMISSION_REVIEW_TASKS = "REVIEW_TASKS";
     private static final String SCOPE_OWN = "OWN";
     private static final String SCOPE_TEAM_AND_LED_PROJECTS = "TEAM_AND_LED_PROJECTS";
 
@@ -206,6 +207,9 @@ public class TaskServiceImpl implements TaskService {
         ScopeContext scope = scopeService.currentScope();
         Task task = findForUpdateOrThrow(scope, id);
         requireCanUpdateStatus(scope, task);
+        if (STATUS_DONE.equals(request.status())) {
+            requirePermission(scope, PERMISSION_REVIEW_TASKS);
+        }
 
         String from = task.getStatus();
         String to = request.status();
@@ -215,6 +219,7 @@ public class TaskServiceImpl implements TaskService {
         TaskResponse before = convertToResponse(task);
         task.setStatus(to);
         task.setBlockedReason(STATUS_BLOCKED.equals(to) ? reason : null);
+        task.setCompletedOn(STATUS_DONE.equals(to) ? today() : null);
         TaskResponse after = convertToResponse(taskRepository.saveAndFlush(task));
         historyRepository.save(new TaskStatusHistory(id, from, to, SOURCE_MANUAL, reason, scope.userId()));
         auditService.log(AuditConstants.UPDATE_STATUS, AuditConstants.ENTITY_TASK, id, task.getAssigneeId(),
@@ -293,11 +298,11 @@ public class TaskServiceImpl implements TaskService {
         if (task.getAssigneeId() == null) {
             throw new BusinessRuleException("Assign the task before changing its status");
         }
-        if (STATUS_IN_REVIEW.equals(from) || STATUS_DONE.equals(from)) {
-            throw new BusinessRuleException("The task is " + from + "; only a review can change its status");
+        if (STATUS_DONE.equals(from)) {
+            throw new BusinessRuleException("The task is DONE; its status can't change any more");
         }
-        if (STATUS_DONE.equals(to)) {
-            throw new BusinessRuleException("A task becomes DONE when its review is accepted; move it to IN_REVIEW");
+        if (STATUS_IN_REVIEW.equals(from) && !STATUS_DONE.equals(to)) {
+            throw new BusinessRuleException("The task is IN_REVIEW; only a review can return it");
         }
         if (STATUS_BLOCKED.equals(to) && reason == null) {
             throw new BusinessRuleException("A reason is required to block a task");

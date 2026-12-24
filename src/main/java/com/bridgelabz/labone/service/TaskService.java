@@ -41,8 +41,9 @@ public interface TaskService {
     void deleteTask(String id);
 
     /**
-     * Moves the task between To do, In progress, Blocked (needs a reason) and In review; 422 for any other move.
-     * A task leaves In review, and becomes Done, only through the manager's review (TSK-07).
+     * Moves the task between To do, In progress, Blocked (needs a reason) and In review. Those who
+     * may review tasks can also set any open task to Done; 403 for everyone else. Returning a task from In review
+     * belongs to the review (TSK-07), and a Done task stays Done: 422.
      */
     TaskResponse updateStatus(String id, TaskStatusRequest request);
 }
