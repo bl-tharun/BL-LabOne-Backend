@@ -119,8 +119,10 @@ public class Task {
     public void setAssigneeId(String assigneeId) { this.assigneeId = assigneeId; }
 
     public String getAssignedBy() { return assignedBy; }
+    public void setAssignedBy(String assignedBy) { this.assignedBy = assignedBy; }
 
     public Instant getAssignedAt() { return assignedAt; }
+    public void setAssignedAt(Instant assignedAt) { this.assignedAt = assignedAt; }
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
