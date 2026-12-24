@@ -25,6 +25,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -566,6 +567,29 @@ class TimesheetServiceTest {
         verify(auditService).log(eq("CREATE"), eq("timesheet_day"), eq(insertedId.get()), eq("se-1"),
                 any(), eq(null), any());
         verify(auditService).log(eq("CREATE"), eq("timesheet_entry"), eq("entry-tx-1"), eq("se-1"),
+                any(), eq(null), any());
+    }
+
+    @Test
+    void addEntry_whenConcurrentCreatorWinsDayInsert_recoversFromDuplicateKeyWithoutDuplicateAudit() {
+        TimesheetDay winnerDay = draftDay("winner-day-id", thursday, 300);
+        when(dayRepository.findForUpdateByUserIdAndWorkDate("se-1", thursday))
+                .thenReturn(Optional.empty(), Optional.of(winnerDay));
+        doThrow(new DuplicateKeyException("uq_timesheet_day"))
+                .when(referenceRepository).insertDraftDayIfAbsent(any(), eq("se-1"), eq(thursday));
+        when(entryRepository.sumMinutesByTimesheetDayId("winner-day-id")).thenReturn(300L, 600L);
+        when(entryRepository.saveAndFlush(any(TimesheetEntry.class))).thenAnswer(inv -> {
+            TimesheetEntry e = inv.getArgument(0);
+            e.setId("entry-loser");
+            return e;
+        });
+
+        TimesheetEntryResponse res = service.addEntry(thursday, validMeetingRequest((short) 300));
+
+        assertThat(res.id()).isEqualTo("entry-loser");
+        assertThat(res.timesheetDayId()).isEqualTo("winner-day-id");
+        verify(auditService, never()).log(eq("CREATE"), eq("timesheet_day"), any(), any(), any(), any(), any());
+        verify(auditService).log(eq("CREATE"), eq("timesheet_entry"), eq("entry-loser"), eq("se-1"),
                 any(), eq(null), any());
     }
 

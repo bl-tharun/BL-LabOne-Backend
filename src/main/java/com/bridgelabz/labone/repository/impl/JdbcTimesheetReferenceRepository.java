@@ -110,7 +110,6 @@ public class JdbcTimesheetReferenceRepository implements TimesheetReferenceRepos
         jdbc.update("""
                 INSERT INTO timesheet_day (id, user_id, work_date, status, total_minutes)
                 VALUES (:id, :userId, :workDate, 'DRAFT', 0)
-                ON DUPLICATE KEY UPDATE id = id
                 """,
                 new MapSqlParameterSource()
                         .addValue("id", dayId)

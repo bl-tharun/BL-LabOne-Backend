@@ -23,6 +23,7 @@ import com.bridgelabz.labone.service.ScopeService;
 import com.bridgelabz.labone.service.TimesheetService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityNotFoundException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -166,19 +167,23 @@ public class TimesheetServiceImpl implements TimesheetService {
         // Day did not exist yet: insert and audit the new draft day in the same short transaction first
         // so concurrent first-entry requests start their locking transaction after the row is committed.
         String candidateDayId = UUID.randomUUID().toString();
-        readCommittedTx.executeWithoutResult(status -> {
-            referenceRepository.insertDraftDayIfAbsent(candidateDayId, scope.userId(), date);
-            dayRepository.findForUpdateByUserIdAndWorkDate(scope.userId(), date)
-                    .filter(day -> candidateDayId.equals(day.getId()))
-                    .ifPresent(day -> auditService.log(
-                            AuditConstants.CREATE,
-                            AuditConstants.ENTITY_TIMESHEET_DAY,
-                            day.getId(),
-                            scope.userId(),
-                            "Timesheet day created for " + date,
-                            null,
-                            toDayResponse(day, List.of())));
-        });
+        try {
+            readCommittedTx.executeWithoutResult(status -> {
+                referenceRepository.insertDraftDayIfAbsent(candidateDayId, scope.userId(), date);
+                dayRepository.findForUpdateByUserIdAndWorkDate(scope.userId(), date)
+                        .filter(day -> candidateDayId.equals(day.getId()))
+                        .ifPresent(day -> auditService.log(
+                                AuditConstants.CREATE,
+                                AuditConstants.ENTITY_TIMESHEET_DAY,
+                                day.getId(),
+                                scope.userId(),
+                                "Timesheet day created for " + date,
+                                null,
+                                toDayResponse(day, List.of())));
+            });
+        } catch (DuplicateKeyException ignored) {
+            // Another concurrent request created the day row first; Attempt 2 below locks and reuses it.
+        }
 
         return readCommittedTx.execute(
                 status -> tryAddToExistingLockedDay(scope.userId(), date, validated, true));
