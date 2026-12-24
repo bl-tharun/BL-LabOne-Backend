@@ -8,7 +8,9 @@ import com.bridgelabz.labone.dto.response.MeResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 public interface AppUserService {
 
@@ -19,6 +21,9 @@ public interface AppUserService {
                                         Pageable pageable);
 
     AppUserResponse getAppUserById(String id);
+
+    /** Full names by user id, for display; no scope check. */
+    Map<String, String> getFullNames(Collection<String> ids);
 
     AppUserResponse updateAppUser(String id, AppUserRequest request);
 

@@ -6,6 +6,7 @@ import com.bridgelabz.labone.dto.request.ProjectMemberRequest;
 import com.bridgelabz.labone.dto.request.ProjectMemberUpdateRequest;
 import com.bridgelabz.labone.dto.request.ProjectRequest;
 import com.bridgelabz.labone.dto.request.ProjectUpdateRequest;
+import com.bridgelabz.labone.dto.response.ProjectAccess;
 import com.bridgelabz.labone.dto.response.ProjectDetailResponse;
 import com.bridgelabz.labone.dto.response.ProjectMemberResponse;
 import com.bridgelabz.labone.dto.response.ProjectResponse;
@@ -40,12 +41,14 @@ import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -55,8 +58,6 @@ public class ProjectServiceImpl implements ProjectService {
 
     private static final String STATUS_ACTIVE = "ACTIVE";
     private static final String PERMISSION_MANAGE_PROJECTS = "MANAGE_PROJECTS";
-    private static final String SCOPE_BELOW_CTO = "BELOW_CTO";
-    private static final String SCOPE_COE_LAB_AND_REPORTING_LINE = "COE_LAB_AND_REPORTING_LINE";
     // Projects are staffed from CoE Lab Head down.
     private static final Set<String> NOT_STAFFABLE =
             Set.of(AppConstants.ROLE_CEO, AppConstants.ROLE_COO, AppConstants.ROLE_CTO);
@@ -126,12 +127,11 @@ public class ProjectServiceImpl implements ProjectService {
     @Transactional(readOnly = true)
     public Page<ProjectResponse> getAllProjects(String q, String coeLabId, String status, Pageable pageable) {
         ScopeContext scope = scopeService.currentScope();
-        boolean allProjects = managesAllProjects(scope);
-        String scopeCoeLabId = seesWholeCoeLab(scope) ? scope.coeLabId() : null;
+        boolean allProjects = scope.managesAllProjects();
 
         Page<Project> page = projectRepository.findWithFilters(
                 normalizeOptional(q), normalizeOptional(coeLabId), normalizeOptional(status),
-                allProjects, scopeCoeLabId, allProjects ? List.of("") : scope.visibleUserIds(),
+                allProjects, scope.wholeCoeLabId(), allProjects ? List.of("") : scope.visibleUserIds(),
                 withValidatedSort(pageable));
 
         Map<String, ProjectResponse> responses = convertToResponses(page.getContent());
@@ -165,6 +165,23 @@ public class ProjectServiceImpl implements ProjectService {
                 p.id(), p.name(), p.type(), p.coeLabId(), p.coeLabName(), p.leadId(), p.leadName(), p.status(),
                 p.startDate(), p.endDate(), p.description(), p.plannedHoursWeek(), p.createdBy(), p.createdAt(),
                 p.updatedAt(), projectStatsRepository.findKpis(id, today), weekStart, team, p.version());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ProjectAccess> findVisibleProject(String id) {
+        ScopeContext scope = scopeService.currentScope();
+        return projectRepository.findById(id)
+                .filter(project -> isVisible(scope, project))
+                .map(project -> new ProjectAccess(id, project.getName(),
+                        scope.userId().equals(project.getLeadId())
+                                || projectMemberRepository.existsById(new ProjectMemberId(id, scope.userId()))));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, String> getProjectNames(Collection<String> ids) {
+        return projectRepository.findAllById(ids).stream().collect(Collectors.toMap(Project::getId, Project::getName));
     }
 
     @Override
@@ -303,12 +320,15 @@ public class ProjectServiceImpl implements ProjectService {
     }
 
     /** Same rule as {@link ProjectRepository#findWithFilters}; out of scope is 404 (AUTH-04). */
-    private void requireVisible(ScopeContext scope, Project project) {
-        boolean visible = managesAllProjects(scope)
-                || (seesWholeCoeLab(scope) && scope.coeLabId().equals(project.getCoeLabId()))
+    private boolean isVisible(ScopeContext scope, Project project) {
+        return scope.managesAllProjects()
+                || (scope.wholeCoeLabId() != null && scope.wholeCoeLabId().equals(project.getCoeLabId()))
                 || scopeService.canAccessUser(scope, project.getLeadId())
                 || projectMemberRepository.existsByProjectIdAndUserIdIn(project.getId(), scope.visibleUserIds());
-        scopeService.assertInScope(visible, "Project", project.getId());
+    }
+
+    private void requireVisible(ScopeContext scope, Project project) {
+        scopeService.assertInScope(isVisible(scope, project), "Project", project.getId());
     }
 
     private void requireManagePermission(ScopeContext scope) {
@@ -320,24 +340,15 @@ public class ProjectServiceImpl implements ProjectService {
     /** CEO, COO and CTO: any project. Others: their own CoE lab's, or one without a lab if they can see its lead. */
     private void requireManageable(ScopeContext scope, String coeLabId, String leadId) {
         requireCoeLabAccess(scope, coeLabId);
-        if (coeLabId == null && !managesAllProjects(scope) && !scopeService.canAccessUser(scope, leadId)) {
+        if (coeLabId == null && !scope.managesAllProjects() && !scopeService.canAccessUser(scope, leadId)) {
             throw new AccessDeniedException("Cannot manage projects outside your scope");
         }
     }
 
     private void requireCoeLabAccess(ScopeContext scope, String coeLabId) {
-        if (coeLabId != null && !managesAllProjects(scope) && !coeLabId.equals(scope.coeLabId())) {
+        if (coeLabId != null && !scope.managesAllProjects() && !coeLabId.equals(scope.coeLabId())) {
             throw new AccessDeniedException("Cannot manage projects outside your CoE lab");
         }
-    }
-
-    /** The CTO is not org-wide for people but works with any project, so {@code orgWide} alone is not enough. */
-    private static boolean managesAllProjects(ScopeContext scope) {
-        return scope.orgWide() || SCOPE_BELOW_CTO.equals(scope.scopeLevel());
-    }
-
-    private static boolean seesWholeCoeLab(ScopeContext scope) {
-        return SCOPE_COE_LAB_AND_REPORTING_LINE.equals(scope.scopeLevel()) && scope.coeLabId() != null;
     }
 
     // ---- validation ----

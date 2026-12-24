@@ -112,6 +112,17 @@ class ProjectServiceTest {
         user(MEMBER, "Mina Member", "SE", "ACTIVE");
     }
 
+    @Test
+    void findVisibleProject_isEmptyOutOfScope_andTellsWhetherTheCallerIsOnIt() {
+        callerIs(scope("SE", "OWN", OTHER_LAB, Set.of(), Set.of("caller")));
+        assertThat(service.findVisibleProject(PROJECT_ID)).isEmpty();
+
+        callerIs(ceo());
+        assertThat(service.findVisibleProject(PROJECT_ID).orElseThrow().leadOrMember()).isFalse();
+        when(projectMemberRepository.existsById(new ProjectMemberId(PROJECT_ID, "caller"))).thenReturn(true);
+        assertThat(service.findVisibleProject(PROJECT_ID).orElseThrow().leadOrMember()).isTrue();
+    }
+
     // ---- create ----
 
     @Test

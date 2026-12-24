@@ -1,0 +1,48 @@
+package com.bridgelabz.labone.service;
+
+import com.bridgelabz.labone.dto.request.TaskRequest;
+import com.bridgelabz.labone.dto.request.TaskStatusRequest;
+import com.bridgelabz.labone.dto.request.TaskUpdateRequest;
+import com.bridgelabz.labone.dto.response.TaskDetailResponse;
+import com.bridgelabz.labone.dto.response.TaskResponse;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+
+/**
+ * Tasks and their status (TSK-01, 03, 06, 08, 10). A task the caller can't see is a 404; changing one they can see but
+ * not manage is a 403. Everyone who can see a project can see all its tasks.
+ */
+public interface TaskService {
+
+    /** Adds an unassigned task in To do to the project. */
+    TaskResponse createTask(String projectId, TaskRequest request);
+
+    /**
+     * One page of the tasks in the caller's scope; engineers get their own tasks. Every filter is optional.
+     *
+     * @param q          matches the title, project or assignee name
+     * @param overdue    true: only open tasks due before today in IST
+     * @param unassigned true: only open tasks without an assignee
+     */
+    Page<TaskResponse> getAllTasks(String q, String projectId, String assigneeId, String status,
+                                   boolean overdue, boolean unassigned, Pageable pageable);
+
+    /** One page of all the tasks of a project the caller can see, whoever they are assigned to. */
+    Page<TaskResponse> getProjectTasks(String projectId, String q, String assigneeId, String status,
+                                       boolean overdue, boolean unassigned, Pageable pageable);
+
+    /** The task with its status history. */
+    TaskDetailResponse getTaskById(String id);
+
+    /** Updates the task's own fields; 409 if it changed since the version sent. */
+    TaskResponse updateTask(String id, TaskUpdateRequest request);
+
+    /** Deletes the task and its history; 409 once hours are logged on it. */
+    void deleteTask(String id);
+
+    /**
+     * Moves the task between To do, In progress, Blocked (needs a reason) and In review; 422 for any other move.
+     * A task leaves In review, and becomes Done, only through the manager's review (TSK-07).
+     */
+    TaskResponse updateStatus(String id, TaskStatusRequest request);
+}

@@ -30,10 +30,23 @@ public record ScopeContext(
         Set<String> directReportIds,
         Set<String> ledProjectIds
 ) {
+    private static final String SCOPE_BELOW_CTO = "BELOW_CTO";
+    private static final String SCOPE_COE_LAB_AND_REPORTING_LINE = "COE_LAB_AND_REPORTING_LINE";
+
     public ScopeContext {
         permissions = permissions != null ? Set.copyOf(permissions) : Set.of();
         visibleUserIds = visibleUserIds != null ? Set.copyOf(visibleUserIds) : Set.of();
         directReportIds = directReportIds != null ? Set.copyOf(directReportIds) : Set.of();
         ledProjectIds = ledProjectIds != null ? Set.copyOf(ledProjectIds) : Set.of();
+    }
+
+    /** The CTO is not org-wide for people but works with any project, so {@code orgWide} alone is not enough. */
+    public boolean managesAllProjects() {
+        return orgWide || SCOPE_BELOW_CTO.equals(scopeLevel);
+    }
+
+    /** The CoE lab whose projects the caller sees whoever works on them; null when there is none. */
+    public String wholeCoeLabId() {
+        return SCOPE_COE_LAB_AND_REPORTING_LINE.equals(scopeLevel) ? coeLabId : null;
     }
 }
