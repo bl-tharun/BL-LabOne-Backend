@@ -108,12 +108,16 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
 
         try {
             AppUser ceo = saveUser("ceo-" + runTag + "@example.com", "Test CEO", "CEO", LOC_BLR, null, null, createdUserIds);
+            AppUser coo = saveUser("coo-" + runTag + "@example.com", "Test COO", "COO", LOC_BLR, null, null, createdUserIds);
             AppUser coeHeadCht = saveUser("coe-head-cht-" + runTag + "@example.com", "Test CoE Head", "COE_HEAD", LOC_CHT, COE_CHT, null, createdUserIds);
             AppUser engLeadCht = saveUser("eng-lead-cht-" + runTag + "@example.com", "Test Eng Lead", "ENG_LEAD", LOC_CHT, COE_CHT, coeHeadCht.getId(), createdUserIds);
             AppUser seChtReport = saveUser("se-cht-report-" + runTag + "@example.com", "Test SE Report", "SE", LOC_CHT, COE_CHT, engLeadCht.getId(), createdUserIds);
             AppUser seChtPeer = saveUser("se-cht-peer-" + runTag + "@example.com", "Test SE Peer", "SE", LOC_CHT, COE_CHT, null, createdUserIds);
             AppUser moduleLeadSrm = saveUser("mod-lead-srm-" + runTag + "@example.com", "Test Module Lead", "MODULE_LEAD", LOC_SRM, COE_SRM, coeHeadCht.getId(), createdUserIds);
             AppUser seSrmMember = saveUser("se-srm-member-" + runTag + "@example.com", "Test SE SRM", "SE", LOC_SRM, COE_SRM, null, createdUserIds);
+            AppUser seSrmInactive = saveUser("se-srm-inactive-" + runTag + "@example.com", "Test SE Inactive", "SE", LOC_SRM, COE_SRM, null, createdUserIds);
+            seSrmInactive.setStatus("INACTIVE");
+            appUserRepository.save(seSrmInactive);
 
             jdbcTemplate.update(
                     "INSERT INTO project (id, name, type, coe_lab_id, lead_id, status, start_date, end_date, created_by) "
@@ -134,7 +138,17 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
             assertThatCode(() -> scopeService.assertCanAccessUser(ceoScope, seSrmMember.getId()))
                     .doesNotThrowAnyException();
 
-            // 2. COE_HEAD: sees own CoE lab (including seChtPeer) + reporting line (including cross-lab moduleLeadSrm)
+            // 2. COO: org-wide access, grouped by location in the UI
+            ScopeContext cooScope = scopeService.resolveForUser(coo.getId());
+            assertThat(cooScope.scopeLevel()).isEqualTo("ORG_BY_LOCATION");
+            assertThat(cooScope.orgWide()).isTrue();
+            assertThat(cooScope.visibleUserIds()).isEmpty();
+            assertThatCode(() -> scopeService.assertCanAccessUser(cooScope, seChtPeer.getId()))
+                    .doesNotThrowAnyException();
+            assertThatCode(() -> scopeService.assertCanAccessUser(cooScope, seSrmInactive.getId()))
+                    .doesNotThrowAnyException();
+
+            // 3. COE_HEAD: sees own CoE lab (including seChtPeer) + reporting line (including cross-lab moduleLeadSrm)
             ScopeContext coeHeadScope = scopeService.resolveForUser(coeHeadCht.getId());
             assertThat(coeHeadScope.scopeLevel()).isEqualTo("COE_LAB_AND_REPORTING_LINE");
             assertThat(coeHeadScope.orgWide()).isFalse();
@@ -151,7 +165,7 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
             assertNotFoundOnOutOfScopeAccess(coeHeadScope, seSrmMember.getId());
             assertNotFoundOnOutOfScopeAccess(coeHeadScope, ceo.getId());
 
-            // 3. ENG_LEAD: sees self + reporting line only (not same-CoE peer outside reporting line)
+            // 4. ENG_LEAD: sees self + reporting line only (not same-CoE peer outside reporting line)
             ScopeContext engLeadScope = scopeService.resolveForUser(engLeadCht.getId());
             assertThat(engLeadScope.scopeLevel()).isEqualTo("REPORTING_LINE");
             assertThat(engLeadScope.visibleUserIds()).containsExactlyInAnyOrder(
@@ -161,7 +175,7 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
             assertNotFoundOnOutOfScopeAccess(engLeadScope, seChtPeer.getId());
             assertNotFoundOnOutOfScopeAccess(engLeadScope, coeHeadCht.getId());
 
-            // 4. MODULE_LEAD: sees self + led project members
+            // 5. MODULE_LEAD: sees self + led project members
             ScopeContext moduleLeadScope = scopeService.resolveForUser(moduleLeadSrm.getId());
             assertThat(moduleLeadScope.scopeLevel()).isEqualTo("TEAM_AND_LED_PROJECTS");
             assertThat(moduleLeadScope.ledProjectIds()).containsExactly(ledProjectId);
@@ -171,7 +185,7 @@ class ScopeServiceIntegrationTest extends IntegrationTest {
                     .doesNotThrowAnyException();
             assertNotFoundOnOutOfScopeAccess(moduleLeadScope, seChtReport.getId());
 
-            // 5. SE: OWN scope -> self only
+            // 6. SE: OWN scope -> self only
             ScopeContext seScope = scopeService.resolveForUser(seChtReport.getId());
             assertThat(seScope.scopeLevel()).isEqualTo("OWN");
             assertThat(seScope.visibleUserIds()).containsExactly(seChtReport.getId());

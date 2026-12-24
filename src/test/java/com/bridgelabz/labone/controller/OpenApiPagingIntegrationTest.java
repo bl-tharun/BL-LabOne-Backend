@@ -38,6 +38,7 @@ class OpenApiPagingIntegrationTest extends IntegrationTest {
             AppConstants.APP_USER_API,
             AppConstants.LOCATION_API,
             AppConstants.COE_LAB_API,
+            AppConstants.PROJECT_API,
             AppConstants.DESIGNATION_API})
     void listEndpointDocumentsPageSizeAndSortAsSeparateQueryParams(String path) throws Exception {
         String parameterNames = "$.paths['" + path + "'].get.parameters[*].name";

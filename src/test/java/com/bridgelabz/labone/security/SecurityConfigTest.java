@@ -494,6 +494,21 @@ class SecurityConfigTest {
                 });
     }
 
+    @Test
+    void googleSignInIgnoresStaleBearerHeaderAndRespectsServletPath() throws Exception {
+        when(MOCK_GOOGLE_DECODER.decode("valid-google-token"))
+                .thenReturn(googleJwt("google-sub-001", "sample.engineer@bridgelabz.com", true, "bridgelabz.com"));
+
+        mockMvc.perform(post("/app" + AppConstants.AUTH_API + "/google")
+                        .contextPath("/app")
+                        .servletPath(AppConstants.AUTH_API + "/google")
+                        .header("Authorization", "Bearer expired-or-stale-jwt")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"idToken\":\"valid-google-token\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty());
+    }
+
     private String signInSampleEngineer() throws Exception {
         return signIn().get("token").asString();
     }

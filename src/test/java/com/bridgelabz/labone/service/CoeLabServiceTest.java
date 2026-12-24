@@ -20,6 +20,7 @@ import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.CoeLabRepository;
 import com.bridgelabz.labone.repository.LocationRepository;
 import com.bridgelabz.labone.service.impl.CoeLabServiceImpl;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,6 +29,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 
 @ExtendWith(MockitoExtension.class)
@@ -164,6 +168,124 @@ class CoeLabServiceTest {
         assertThatThrownBy(() -> service.createCoeLab(request))
                 .isInstanceOf(BusinessRuleException.class)
                 .hasMessageContaining("already heads");
+    }
+
+    @Test
+    void getCoeLabById_found_returnsResponse() {
+        CoeLab existing = new CoeLab("coe-1", "SRM-COE", "SRM CoE", "SRMIST", location, coeHead);
+        when(coeLabRepository.findById("coe-1")).thenReturn(Optional.of(existing));
+
+        CoeLabResponse response = service.getCoeLabById("coe-1");
+
+        assertThat(response.getId()).isEqualTo("coe-1");
+        assertThat(response.getCode()).isEqualTo("SRM-COE");
+    }
+
+    @Test
+    void getCoeLabById_notFound_throws404() {
+        when(coeLabRepository.findById("missing")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.getCoeLabById("missing"))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void getAllCoeLabs_blankQuery_callsFindAll() {
+        CoeLab existing = new CoeLab("coe-1", "SRM-COE", "SRM CoE", "SRMIST", location, null);
+        PageRequest pageable = PageRequest.of(0, 10);
+        when(coeLabRepository.findAll(pageable)).thenReturn(new PageImpl<>(List.of(existing), pageable, 1));
+
+        Page<CoeLabResponse> page = service.getAllCoeLabs(null, pageable);
+
+        assertThat(page.getTotalElements()).isEqualTo(1);
+    }
+
+    @Test
+    void getAllCoeLabs_withQuery_callsSearch() {
+        CoeLab existing = new CoeLab("coe-1", "SRM-COE", "SRM CoE", "SRMIST", location, null);
+        PageRequest pageable = PageRequest.of(0, 10);
+        when(coeLabRepository.findByCodeContainingIgnoreCaseOrNameContainingIgnoreCase("srm", "srm", pageable))
+                .thenReturn(new PageImpl<>(List.of(existing), pageable, 1));
+
+        Page<CoeLabResponse> page = service.getAllCoeLabs(" srm ", pageable);
+
+        assertThat(page.getTotalElements()).isEqualTo(1);
+        assertThat(page.getContent().get(0).getName()).isEqualTo("SRM CoE");
+    }
+
+    @Test
+    void createCoeLab_withoutHeadUser_savesSuccessfully() {
+        when(coeLabRepository.existsByCode("SRM-COE")).thenReturn(false);
+        when(coeLabRepository.existsByNameIgnoreCase("SRM CoE")).thenReturn(false);
+        when(locationRepository.findById("loc-1")).thenReturn(Optional.of(location));
+        when(coeLabRepository.save(any(CoeLab.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CoeLabRequest request = buildRequest("SRM-COE", "SRM CoE", "SRMIST", "loc-1", null);
+        CoeLabResponse response = service.createCoeLab(request);
+
+        assertThat(response.getCode()).isEqualTo("SRM-COE");
+        assertThat(response.getHeadUserId()).isNull();
+    }
+
+    @Test
+    void updateCoeLab_notFound_throws404() {
+        when(coeLabRepository.findById("missing")).thenReturn(Optional.empty());
+
+        CoeLabRequest request = buildRequest("SRM-COE", "SRM CoE", "SRMIST", "loc-1", null);
+        assertThatThrownBy(() -> service.updateCoeLab("missing", request))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void updateCoeLab_duplicateCodeOnOtherId_throwsConflict() {
+        CoeLab existing = new CoeLab("coe-1", "SRM-COE", "SRM CoE", "SRMIST", location, null);
+        when(coeLabRepository.findById("coe-1")).thenReturn(Optional.of(existing));
+        when(coeLabRepository.existsByCodeAndIdNot("GLA-COE", "coe-1")).thenReturn(true);
+
+        CoeLabRequest request = buildRequest("GLA-COE", "SRM CoE", "SRMIST", "loc-1", null);
+        assertThatThrownBy(() -> service.updateCoeLab("coe-1", request))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("CoeLab code already exists");
+    }
+
+    @Test
+    void updateCoeLab_duplicateNameOnOtherId_throwsConflict() {
+        CoeLab existing = new CoeLab("coe-1", "SRM-COE", "SRM CoE", "SRMIST", location, null);
+        when(coeLabRepository.findById("coe-1")).thenReturn(Optional.of(existing));
+        when(coeLabRepository.existsByCodeAndIdNot("SRM-COE", "coe-1")).thenReturn(false);
+        when(coeLabRepository.existsByNameIgnoreCaseAndIdNot("GLA CoE", "coe-1")).thenReturn(true);
+
+        CoeLabRequest request = buildRequest("SRM-COE", "GLA CoE", "SRMIST", "loc-1", null);
+        assertThatThrownBy(() -> service.updateCoeLab("coe-1", request))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("CoeLab name already exists");
+    }
+
+    @Test
+    void updateCoeLab_locationNotFound_throws404() {
+        CoeLab existing = new CoeLab("coe-1", "SRM-COE", "SRM CoE", "SRMIST", location, null);
+        when(coeLabRepository.findById("coe-1")).thenReturn(Optional.of(existing));
+        when(coeLabRepository.existsByCodeAndIdNot("SRM-COE", "coe-1")).thenReturn(false);
+        when(coeLabRepository.existsByNameIgnoreCaseAndIdNot("SRM CoE", "coe-1")).thenReturn(false);
+        when(locationRepository.findById("missing-loc")).thenReturn(Optional.empty());
+
+        CoeLabRequest request = buildRequest("SRM-COE", "SRM CoE", "SRMIST", "missing-loc", null);
+        assertThatThrownBy(() -> service.updateCoeLab("coe-1", request))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void updateCoeLab_headUserNotFound_throws404() {
+        CoeLab existing = new CoeLab("coe-1", "SRM-COE", "SRM CoE", "SRMIST", location, null);
+        when(coeLabRepository.findById("coe-1")).thenReturn(Optional.of(existing));
+        when(coeLabRepository.existsByCodeAndIdNot("SRM-COE", "coe-1")).thenReturn(false);
+        when(coeLabRepository.existsByNameIgnoreCaseAndIdNot("SRM CoE", "coe-1")).thenReturn(false);
+        when(locationRepository.findById("loc-1")).thenReturn(Optional.of(location));
+        when(appUserRepository.findById("missing-user")).thenReturn(Optional.empty());
+
+        CoeLabRequest request = buildRequest("SRM-COE", "SRM CoE", "SRMIST", "loc-1", "missing-user");
+        assertThatThrownBy(() -> service.updateCoeLab("coe-1", request))
+                .isInstanceOf(ResourceNotFoundException.class);
     }
 
     @Test

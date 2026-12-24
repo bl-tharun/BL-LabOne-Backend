@@ -13,11 +13,17 @@ public final class AuditConstants {
     public static final String UPDATE_SKILLS = "UPDATE_SKILLS";
     public static final String GOOGLE_SUBJECT_BOUND = "GOOGLE_SUBJECT_BOUND";
     public static final String DEV_SIGN_IN = "DEV_SIGN_IN";
+    public static final String SUBMIT = "SUBMIT";
 
     // Entity types (table names)
     public static final String ENTITY_APP_USER = "app_user";
     public static final String ENTITY_COE_LAB = "coe_lab";
     public static final String ENTITY_LOCATION = "location";
+    public static final String ENTITY_TIMESHEET_DAY = "timesheet_day";
+    public static final String ENTITY_TIMESHEET_ENTRY = "timesheet_entry";
+    public static final String ENTITY_TASK = "task";
+    public static final String ENTITY_PROJECT = "project";
+    public static final String ENTITY_PROJECT_MEMBER = "project_member";
 
     private AuditConstants() {
     }

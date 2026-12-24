@@ -60,10 +60,17 @@ public class SecurityConfig {
     private static final String GENERIC_ACCESS_DENIED = "You don't have access to LabOne";
     private static final int MIN_JWT_SECRET_BYTES = 32;
 
-    // Authenticated by the refresh token in the body, not by the bearer JWT, which may already have expired.
+    // Public auth endpoints that authenticate via request body (Google ID token, refresh token, or dev secret)
+    // rather than an Authorization Bearer JWT; ignoring stale/expired Bearer headers prevents spurious 401s.
     private static final Set<String> REFRESH_TOKEN_ENDPOINTS = Set.of(
             AppConstants.AUTH_API + "/refresh",
             AppConstants.AUTH_API + "/logout"
+    );
+    private static final Set<String> BEARER_IGNORED_ENDPOINTS = Set.of(
+            AppConstants.AUTH_API + "/google",
+            AppConstants.AUTH_API + "/refresh",
+            AppConstants.AUTH_API + "/logout",
+            AppConstants.DEV_SIGN_IN_API
     );
 
     private static final String[] PUBLIC_ENDPOINTS = {
@@ -120,12 +127,21 @@ public class SecurityConfig {
                 .build();
     }
 
+    /**
+     * Skips Bearer JWT extraction on auth/refresh/logout/dev-sign-in endpoints so an expired or stale
+     * {@code Authorization} header does not fail authentication before the endpoint's own token/secret check runs.
+     */
     private static BearerTokenResolver ignoreBearerOnRefreshTokenEndpoints() {
         BearerTokenResolver defaultResolver = new DefaultBearerTokenResolver();
-        return request -> REFRESH_TOKEN_ENDPOINTS.contains(request.getRequestURI())
-                        || AppConstants.DEV_SIGN_IN_API.equals(request.getRequestURI())
+        return request -> BEARER_IGNORED_ENDPOINTS.contains(resolveApplicationPath(request))
                 ? null
                 : defaultResolver.resolve(request);
+    }
+
+    private static String resolveApplicationPath(HttpServletRequest request) {
+        // Prefer servletPath so a configured server.servlet.context-path does not break path matching.
+        String servletPath = request.getServletPath();
+        return (servletPath != null && !servletPath.isEmpty()) ? servletPath : request.getRequestURI();
     }
 
     @Bean

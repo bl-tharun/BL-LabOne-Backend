@@ -16,12 +16,16 @@ import com.bridgelabz.labone.repository.AppUserRepository;
 import com.bridgelabz.labone.repository.CoeLabRepository;
 import com.bridgelabz.labone.repository.LocationRepository;
 import com.bridgelabz.labone.service.impl.LocationServiceImpl;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 
 @ExtendWith(MockitoExtension.class)
 class LocationServiceTest {
@@ -69,6 +73,66 @@ class LocationServiceTest {
                 .hasMessageContaining("Location name already exists");
 
         verify(locationRepository, never()).save(any());
+    }
+
+    @Test
+    void getLocationById_found_returnsResponse() {
+        Location existing = new Location("loc-1", "BLR-LAB", "Bangalore", "HeadOffice", null, null);
+        when(locationRepository.findById("loc-1")).thenReturn(Optional.of(existing));
+
+        LocationResponse response = service.getLocationById("loc-1");
+
+        assertThat(response.getId()).isEqualTo("loc-1");
+        assertThat(response.getCode()).isEqualTo("BLR-LAB");
+    }
+
+    @Test
+    void getLocationById_notFound_throws404() {
+        when(locationRepository.findById("missing")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.getLocationById("missing"))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void getAllLocations_blankQuery_callsFindAll() {
+        Location existing = new Location("loc-1", "BLR-LAB", "Bangalore", "HeadOffice", null, null);
+        PageRequest pageable = PageRequest.of(0, 10);
+        when(locationRepository.findAll(pageable)).thenReturn(new PageImpl<>(List.of(existing), pageable, 1));
+
+        Page<LocationResponse> page = service.getAllLocations("  ", pageable);
+
+        assertThat(page.getTotalElements()).isEqualTo(1);
+        assertThat(page.getContent().get(0).getCode()).isEqualTo("BLR-LAB");
+    }
+
+    @Test
+    void getAllLocations_withQuery_callsSearch() {
+        Location existing = new Location("loc-1", "BLR-LAB", "Bangalore", "HeadOffice", null, null);
+        PageRequest pageable = PageRequest.of(0, 10);
+        when(locationRepository.findByCodeContainingIgnoreCaseOrNameContainingIgnoreCase("blr", "blr", pageable))
+                .thenReturn(new PageImpl<>(List.of(existing), pageable, 1));
+
+        Page<LocationResponse> page = service.getAllLocations(" blr ", pageable);
+
+        assertThat(page.getTotalElements()).isEqualTo(1);
+        assertThat(page.getContent().get(0).getName()).isEqualTo("Bangalore");
+    }
+
+    @Test
+    void updateLocation_validRequest_updatesAndReturnsResponse() {
+        Location existing = new Location("loc-1", "BLR-LAB", "Bangalore", "HeadOffice", null, null);
+        when(locationRepository.findById("loc-1")).thenReturn(Optional.of(existing));
+        when(locationRepository.existsByCodeAndIdNot("BLR", "loc-1")).thenReturn(false);
+        when(locationRepository.existsByNameIgnoreCaseAndIdNot("Bengaluru", "loc-1")).thenReturn(false);
+        when(locationRepository.save(any(Location.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LocationRequest request = buildRequest(" blr ", " Bengaluru ", "   ");
+        LocationResponse response = service.updateLocation("loc-1", request);
+
+        assertThat(response.getCode()).isEqualTo("BLR");
+        assertThat(response.getName()).isEqualTo("Bengaluru");
+        assertThat(response.getKind()).isNull();
     }
 
     @Test
