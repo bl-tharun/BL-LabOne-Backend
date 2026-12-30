@@ -2,6 +2,7 @@
 package com.bridgelabz.labone.constant;
 
 import java.time.ZoneId;
+import java.util.Set;
 
 public final class AppConstants {
 
@@ -46,6 +47,11 @@ public final class AppConstants {
      * Daily timesheet target for everyone (D-22).
      */
     public static final int DAILY_TARGET_MINUTES = 7 * 60;
+
+    /**
+     * Projects and tasks are staffed from CoE Lab Head down (requirements section 2).
+     */
+    public static final Set<String> NOT_STAFFABLE_ROLES = Set.of(ROLE_CEO, ROLE_COO, ROLE_CTO);
 
     /**
      * Limits for a project member's planned hours a week (PRJ-02).
