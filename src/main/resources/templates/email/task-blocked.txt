@@ -1,0 +1,13 @@
+Hi {{recipientName}},
+
+This task has been blocked for 2 days and may need your help.
+
+Task: {{taskTitle}}
+Project: {{projectName}}
+Assigned to: {{assigneeName}}
+Blocked since: {{blockedSince}}
+Reason: {{blockedReason}}
+
+Open tasks: {{link}}
+
+This is an automatic email from LabOne. Please don't reply to it.

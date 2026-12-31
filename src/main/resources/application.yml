@@ -23,6 +23,27 @@ spring:
       pageable:
         default-page-size: 25   # lists are paged ?page=0&size=25&sort=field,asc (D-39)
         max-page-size: 100
+  mail:
+    # Google Workspace SMTP relay (D-24). Port 587 with TLS; cloud hosts block port 25.
+    host: ${MAIL_HOST:smtp-relay.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail.smtp.auth: ${MAIL_SMTP_AUTH:true}
+      mail.smtp.starttls.enable: true
+      mail.smtp.starttls.required: ${MAIL_SMTP_TLS_REQUIRED:true}   # never send the password unencrypted
+      mail.smtp.ssl.checkserveridentity: true
+      mail.smtp.localhost: ${MAIL_HELO_DOMAIN:bridgelabz.com}   # Google wants a real domain here, not localhost
+      # Without these a hung mail server would block a thread for ever (milliseconds).
+      mail.smtp.connectiontimeout: 10000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
+  task:
+    execution:
+      shutdown:
+        await-termination: true          # finish queued emails when a deploy stops the app
+        await-termination-period: 30s
 
 server:
   port: ${PORT:8080}       # Render sets PORT
@@ -35,6 +56,13 @@ logging:
     correlation: "[%X{requestId:-}] "   # request ID (X-Request-Id) on every log line of a request
 
 app:
+  email:
+    # Off unless set, so nobody gets an email from a developer machine by accident.
+    enabled: ${MAIL_ENABLED:false}
+    from: ${MAIL_FROM:}
+    # Frontend address used for the links in emails.
+    frontend-url: ${FRONTEND_URL:}
+    retry-delay: 5s        # wait before the 2nd attempt; the 3rd waits twice as long
   security:
     google:
       # Google OAuth 2.0 Web Client ID; staging and prod get this from Render environment variables.
@@ -57,6 +85,9 @@ app:
     allowed-origins: ${CORS_ALLOWED_ORIGINS}
 
 management:
+  health:
+    mail:
+      enabled: false       # a mail outage must not mark the app as down
   endpoint:
     health:
       probes:

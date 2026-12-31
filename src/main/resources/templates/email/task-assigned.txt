@@ -1,0 +1,13 @@
+Hi {{recipientName}},
+
+{{assignedByName}} assigned you a task.
+
+Task: {{taskTitle}}
+Project: {{projectName}}
+Priority: {{priority}}
+Start date: {{startDate}}
+Due date: {{dueDate}}
+
+Open my tasks: {{link}}
+
+This is an automatic email from LabOne. Please don't reply to it.
