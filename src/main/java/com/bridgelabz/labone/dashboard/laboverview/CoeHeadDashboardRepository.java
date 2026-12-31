@@ -16,7 +16,7 @@ public interface CoeHeadDashboardRepository {
 
     List<ScopedEngineerRow> findScopedEngineersInCoeLab(String coeLabId);
 
-    Map<String, ProjectAllocation> findNonCompletedProjectAllocationsByUserIds(List<String> userIds);
+    Map<String, ProjectAllocation> findActiveProjectAllocationsByUserIds(List<String> userIds);
 
     Map<String, Long> findOpenTaskCountsByUserIds(List<String> userIds);
 

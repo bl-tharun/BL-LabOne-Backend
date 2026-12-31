@@ -19,7 +19,6 @@ import java.util.Optional;
 public class JdbcCoeHeadDashboardRepository implements CoeHeadDashboardRepository {
 
     private static final String STATUS_ACTIVE = "ACTIVE";
-    private static final String STATUS_COMPLETED = "COMPLETED";
     private static final String STATUS_DONE = "DONE";
     private static final List<String> CLOSED_LOG_STATUSES = List.of("SUBMITTED", "APPROVED", "AUTO_WRITTEN");
 
@@ -87,7 +86,7 @@ public class JdbcCoeHeadDashboardRepository implements CoeHeadDashboardRepositor
     }
 
     @Override
-    public Map<String, ProjectAllocation> findNonCompletedProjectAllocationsByUserIds(List<String> userIds) {
+    public Map<String, ProjectAllocation> findActiveProjectAllocationsByUserIds(List<String> userIds) {
         if (userIds == null || userIds.isEmpty()) {
             return Map.of();
         }
@@ -98,12 +97,12 @@ public class JdbcCoeHeadDashboardRepository implements CoeHeadDashboardRepositor
                   FROM project_member pm
                   JOIN project p ON p.id = pm.project_id
                  WHERE pm.user_id IN (:userIds)
-                   AND p.status <> :completedStatus
+                   AND p.status = :activeStatus
                  GROUP BY pm.user_id
                 """;
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("userIds", userIds)
-                .addValue("completedStatus", STATUS_COMPLETED);
+                .addValue("activeStatus", STATUS_ACTIVE);
         Map<String, ProjectAllocation> result = new HashMap<>();
         jdbc.query(sql, params, rs -> {
             result.put(rs.getString("user_id"),
@@ -121,13 +120,16 @@ public class JdbcCoeHeadDashboardRepository implements CoeHeadDashboardRepositor
                 SELECT t.assignee_id AS user_id,
                        COUNT(*) AS open_tasks_count
                   FROM task t
+                  LEFT JOIN project p ON p.id = t.project_id
                  WHERE t.assignee_id IN (:userIds)
                    AND t.status <> :doneStatus
+                   AND (t.project_id IS NULL OR p.status = :activeStatus)
                  GROUP BY t.assignee_id
                 """;
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("userIds", userIds)
-                .addValue("doneStatus", STATUS_DONE);
+                .addValue("doneStatus", STATUS_DONE)
+                .addValue("activeStatus", STATUS_ACTIVE);
         Map<String, Long> result = new HashMap<>();
         jdbc.query(sql, params, rs -> {
             result.put(rs.getString("user_id"), rs.getLong("open_tasks_count"));
@@ -150,6 +152,7 @@ public class JdbcCoeHeadDashboardRepository implements CoeHeadDashboardRepositor
                   LEFT JOIN project p ON p.id = t.project_id
                   LEFT JOIN app_user u ON u.id = t.assignee_id
                  WHERE t.status <> :doneStatus
+                   AND (t.project_id IS NULL OR p.status = :activeStatus)
                    AND (t.assignee_id IS NULL OR u.status = :activeStatus)
                 """);
 

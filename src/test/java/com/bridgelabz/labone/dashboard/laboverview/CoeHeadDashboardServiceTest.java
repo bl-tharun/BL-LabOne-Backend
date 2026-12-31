@@ -28,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -48,8 +49,8 @@ class CoeHeadDashboardServiceTest {
 
     @BeforeEach
     void setUp() {
-        // 2026-11-28T10:00:00Z = Saturday 2026-11-28 15:30 IST
-        Clock fixedClock = Clock.fixed(Instant.parse("2026-11-28T10:00:00Z"), ZoneOffset.UTC);
+        // 2026-11-28T14:30:00Z = Saturday 2026-11-28 20:00 IST, after the 19:30 cut-off
+        Clock fixedClock = Clock.fixed(Instant.parse("2026-11-28T14:30:00Z"), ZoneOffset.UTC);
         service = new CoeHeadDashboardServiceImpl(repository, scopeService, fixedClock);
 
         coeHeadScope = new ScopeContext(
@@ -89,7 +90,7 @@ class CoeHeadDashboardServiceTest {
         );
         List<String> ids = List.of("eng-1", "eng-2", "eng-3");
         when(repository.findScopedEngineersInCoeLab("coe-srm")).thenReturn(engineers);
-        when(repository.findNonCompletedProjectAllocationsByUserIds(ids)).thenReturn(Map.of(
+        when(repository.findActiveProjectAllocationsByUserIds(ids)).thenReturn(Map.of(
                 "eng-1", new ProjectAllocation(48, 3L), // 120% -> OVER_CAPACITY
                 "eng-2", new ProjectAllocation(24, 2L), // 60%  -> NORMAL
                 "eng-3", new ProjectAllocation(12, 1L)  // 30%  -> UNDER_50
@@ -203,7 +204,42 @@ class CoeHeadDashboardServiceTest {
     void getDashboard_coeHeadRequestingOtherCoeLabId_throwsResourceNotFound404() {
         assertThatThrownBy(() -> service.getDashboard(null, "coe-gla"))
                 .isInstanceOf(ResourceNotFoundException.class);
-        verifyNoInteractions(repository);
+        verify(repository, never()).findCoeLabById(any());
+    }
+
+    @Test
+    void getDashboard_labHeadGetsTheLabTheyHeadNotTheLabOnTheirProfile() {
+        when(repository.findCoeLabIdByHeadUserId("coe-head-1")).thenReturn(Optional.of("coe-gla"));
+        when(repository.findCoeLabById("coe-gla")).thenReturn(Optional.of(
+                new CoeLabHeader("coe-gla", "GLA-COE", "GLA CoE", "Mathura")));
+        when(repository.findScopedEngineersInCoeLab("coe-gla")).thenReturn(List.of());
+        when(repository.findLabTaskSummary("coe-gla", List.of(), LocalDate.of(2026, 11, 28)))
+                .thenReturn(TaskSummary.EMPTY);
+
+        assertThat(service.getDashboard(null, null).coeLabId()).isEqualTo("coe-gla");
+        assertThat(service.getDashboard(null, "coe-gla").coeLabId()).isEqualTo("coe-gla");
+        assertThatThrownBy(() -> service.getDashboard(null, "coe-srm"))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void getDashboard_beforeTheCutoffShowsYesterdaysLogsButTodaysOverdueTasks() {
+        // 2026-12-01T04:30:00Z = Tuesday 2026-12-01 10:00 IST
+        service = new CoeHeadDashboardServiceImpl(
+                repository, scopeService, Clock.fixed(Instant.parse("2026-12-01T04:30:00Z"), ZoneOffset.UTC));
+        when(repository.findCoeLabById("coe-srm")).thenReturn(Optional.of(
+                new CoeLabHeader("coe-srm", "SRM-COE", "SRM CoE", "Chennai")));
+        when(repository.findScopedEngineersInCoeLab("coe-srm")).thenReturn(List.of(
+                new ScopedEngineerRow("eng-1", "Asha", "SE", "Software Engineer", "Chennai", 40)));
+        when(repository.findLabTaskSummary("coe-srm", List.of("eng-1"), LocalDate.of(2026, 12, 1)))
+                .thenReturn(new TaskSummary(3L, 1L));
+        when(repository.countDailyLogsClosed(List.of("eng-1"), LocalDate.of(2026, 11, 30))).thenReturn(1L);
+
+        CoeHeadDashboardResponse result = service.getDashboard(null, null);
+
+        assertThat(result.dailyLogsDateLabel()).isEqualTo("Mon 30 Nov");
+        assertThat(result.dailyLogsClosedCount()).isEqualTo(1L);
+        assertThat(result.overdueTasksCount()).isEqualTo(1L);
     }
 
     @Test
@@ -270,7 +306,7 @@ class CoeHeadDashboardServiceTest {
         when(repository.findScopedEngineersInCoeLab("coe-srm")).thenReturn(List.of(
                 new ScopedEngineerRow("eng-1", "Asha", "SE", "Software Engineer", "Chennai", 0)
         ));
-        when(repository.findNonCompletedProjectAllocationsByUserIds(List.of("eng-1")))
+        when(repository.findActiveProjectAllocationsByUserIds(List.of("eng-1")))
                 .thenReturn(Map.of("eng-1", new ProjectAllocation(10, 1L)));
         when(repository.findOpenTaskCountsByUserIds(List.of("eng-1"))).thenReturn(Map.of());
         when(repository.findLabTaskSummary("coe-srm", List.of("eng-1"), saturday)).thenReturn(TaskSummary.EMPTY);

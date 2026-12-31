@@ -92,8 +92,8 @@ class JdbcCoeHeadDashboardRepositoryTest {
     }
 
     @Test
-    void findNonCompletedProjectAllocationsByUserIds_handlesEmptyAndMapsResults() throws Exception {
-        assertThat(repository.findNonCompletedProjectAllocationsByUserIds(List.of())).isEmpty();
+    void findActiveProjectAllocationsByUserIds_handlesEmptyAndMapsResults() throws Exception {
+        assertThat(repository.findActiveProjectAllocationsByUserIds(List.of())).isEmpty();
         verifyNoInteractions(jdbc);
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
@@ -108,10 +108,10 @@ class JdbcCoeHeadDashboardRepositoryTest {
         }).when(jdbc).query(sqlCaptor.capture(), any(MapSqlParameterSource.class), any(RowCallbackHandler.class));
 
         Map<String, ProjectAllocation> allocations =
-                repository.findNonCompletedProjectAllocationsByUserIds(List.of("eng-1"));
+                repository.findActiveProjectAllocationsByUserIds(List.of("eng-1"));
 
         assertThat(allocations.get("eng-1")).isEqualTo(new ProjectAllocation(24, 2L));
-        assertThat(sqlCaptor.getValue()).contains("p.status <> :completedStatus");
+        assertThat(sqlCaptor.getValue()).contains("p.status = :activeStatus");
     }
 
     @Test

@@ -11,6 +11,7 @@ import com.bridgelabz.labone.dto.response.ScopeContext;
 import com.bridgelabz.labone.exception.BusinessRuleException;
 import com.bridgelabz.labone.exception.ResourceNotFoundException;
 import com.bridgelabz.labone.service.ScopeService;
+import com.bridgelabz.labone.util.WorkingDays;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -75,8 +77,9 @@ public class CoeHeadDashboardServiceImpl implements CoeHeadDashboardService {
     @Override
     public CoeHeadDashboardResponse getDashboard(LocalDate date, String coeLabId) {
         ScopeContext scope = requireAllowedScope();
-        LocalDate todayIst = LocalDate.now(clock.withZone(AppConstants.ZONE_IST));
-        LocalDate effectiveDate = resolveEffectiveDate(date, todayIst);
+        ZonedDateTime nowIst = ZonedDateTime.now(clock.withZone(AppConstants.ZONE_IST));
+        LocalDate todayIst = nowIst.toLocalDate();
+        LocalDate effectiveDate = resolveEffectiveDate(date, nowIst);
 
         String targetCoeLabId = resolveTargetCoeLabId(scope, coeLabId);
         CoeLabHeader coeLab = repository.findCoeLabById(targetCoeLabId)
@@ -114,7 +117,7 @@ public class CoeHeadDashboardServiceImpl implements CoeHeadDashboardService {
         }
 
         Map<String, ProjectAllocation> projectAllocations =
-                repository.findNonCompletedProjectAllocationsByUserIds(engineerIds);
+                repository.findActiveProjectAllocationsByUserIds(engineerIds);
         Map<String, Long> openTaskCounts =
                 repository.findOpenTaskCountsByUserIds(engineerIds);
         long dailyLogsClosedCount = repository.countDailyLogsClosed(engineerIds, effectiveDate);
@@ -208,9 +211,9 @@ public class CoeHeadDashboardServiceImpl implements CoeHeadDashboardService {
         return scope;
     }
 
-    private static LocalDate resolveEffectiveDate(LocalDate requestedDate, LocalDate todayIst) {
+    private static LocalDate resolveEffectiveDate(LocalDate requestedDate, ZonedDateTime nowIst) {
         if (requestedDate == null) {
-            return todayIst.getDayOfWeek() == DayOfWeek.SUNDAY ? todayIst.minusDays(1) : todayIst;
+            return WorkingDays.lastPastCutoff(nowIst);
         }
         if (requestedDate.getDayOfWeek() == DayOfWeek.SUNDAY) {
             throw new BusinessRuleException("Date must be a working day (Monday to Saturday); Sundays are excluded");
@@ -223,9 +226,7 @@ public class CoeHeadDashboardServiceImpl implements CoeHeadDashboardService {
                 ? requestedCoeLabId.strip()
                 : null;
 
-        String callerCoeLabId = (scope.coeLabId() != null && !scope.coeLabId().isBlank())
-                ? scope.coeLabId().strip()
-                : repository.findCoeLabIdByHeadUserId(scope.userId()).orElse(null);
+        String callerCoeLabId = resolveCallerCoeLabId(scope);
 
         if (LEADERSHIP_ROLES.contains(scope.designationCode())) {
             String targetId = normalizedRequested != null ? normalizedRequested : callerCoeLabId;
@@ -247,5 +248,16 @@ public class CoeHeadDashboardServiceImpl implements CoeHeadDashboardService {
             throw new ResourceNotFoundException("CoeLab", "assigned");
         }
         return callerCoeLabId;
+    }
+
+    // The lab a head runs wins over the lab on their profile: setting a lab's head does not update the profile.
+    private String resolveCallerCoeLabId(ScopeContext scope) {
+        String profileLabId = (scope.coeLabId() != null && !scope.coeLabId().isBlank())
+                ? scope.coeLabId().strip()
+                : null;
+        if (profileLabId != null && !AppConstants.ROLE_COE_HEAD.equals(scope.designationCode())) {
+            return profileLabId;
+        }
+        return repository.findCoeLabIdByHeadUserId(scope.userId()).orElse(profileLabId);
     }
 }
