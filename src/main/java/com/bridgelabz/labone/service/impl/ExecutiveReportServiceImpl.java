@@ -23,6 +23,7 @@ import com.bridgelabz.labone.repository.ExecutiveReportRepository.TaskKpiSummary
 import com.bridgelabz.labone.repository.ExecutiveReportRepository.WorkloadKpiSummary;
 import com.bridgelabz.labone.service.ExecutiveReportService;
 import com.bridgelabz.labone.service.ScopeService;
+import com.bridgelabz.labone.util.WorkingDays;
 import org.springframework.data.core.PropertyReferenceException;
 import org.springframework.data.core.TypeInformation;
 import org.springframework.data.domain.Page;
@@ -35,7 +36,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
-import java.time.LocalTime;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
@@ -61,7 +61,6 @@ public class ExecutiveReportServiceImpl implements ExecutiveReportService {
     private static final String PERMISSION_VIEW_REPORTS = "VIEW_REPORTS";
     private static final int WORKING_DAYS_PER_WEEK = 6;
     private static final int MAX_RANGE_DAYS = 93;
-    private static final LocalTime DAILY_CUTOFF_IST = LocalTime.of(19, 30);
     private static final Set<String> ALLOWED_EMPLOYEE_SORTS = Set.of(
             "fullName", "email", "designationCode", "rank", "capacityHours", "locationName", "coeLabName"
     );
@@ -234,7 +233,7 @@ public class ExecutiveReportServiceImpl implements ExecutiveReportService {
         }
 
         int workingDays = countWorkingDays(effectiveFrom, effectiveTo);
-        LocalDate logCompletionDate = resolveLastCutoffWorkingDay(nowIst);
+        LocalDate logCompletionDate = WorkingDays.lastPastCutoff(nowIst);
 
         WorkloadKpiSummary workload = repository.findWorkloadSummaryForKpis(
                 scope.orgWide(), scope.visibleUserIds(), effectiveFrom, effectiveTo, workingDays, normLocation, normCoe);
@@ -360,18 +359,6 @@ public class ExecutiveReportServiceImpl implements ExecutiveReportService {
             }
         }
         return count;
-    }
-
-    private static LocalDate resolveLastCutoffWorkingDay(ZonedDateTime nowIst) {
-        LocalDate date = nowIst.toLocalDate();
-        if (date.getDayOfWeek() != DayOfWeek.SUNDAY && !nowIst.toLocalTime().isBefore(DAILY_CUTOFF_IST)) {
-            return date;
-        }
-        LocalDate prev = date.minusDays(1);
-        while (prev.getDayOfWeek() == DayOfWeek.SUNDAY) {
-            prev = prev.minusDays(1);
-        }
-        return prev;
     }
 
     private static void validateSort(Sort sort, Set<String> allowedProperties, Class<?> targetClass) {
