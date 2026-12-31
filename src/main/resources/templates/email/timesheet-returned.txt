@@ -1,0 +1,9 @@
+Hi {{recipientName}},
+
+{{returnedByName}} returned your timesheet for {{workDate}}. Please update it and submit it again.
+
+Note: {{note}}
+
+Open my timesheet: {{link}}
+
+This is an automatic email from LabOne. Please don't reply to it.
